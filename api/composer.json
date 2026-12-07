@@ -1,0 +1,7 @@
+{
+  "require": {
+    "php": ">=8.1",
+    "tecnickcom/tcpdf": "6.7.5"
+  },
+  "config": { "optimize-autoloader": true }
+}

@@ -62,6 +62,7 @@
 
   /* ---------- ניתוב ---------- */
   function route() {
+    if (document.body.classList.contains('server') && !SERVER) return;
     closeModal();
     const [name, a, b] = (location.hash.slice(1) || 'dashboard').split('/');
     $$('.nav a').forEach(x => x.classList.toggle('on', x.dataset.nav === (name === 'doc' || name === 'new' ? 'docs' : name === 'customer' ? 'customers' : name)));
@@ -112,7 +113,8 @@
     const diff = prev ? Math.round((cur - prev) / prev * 100) : null;
 
     view.innerHTML = `
-      ${backupDue() ? `<div class="setup warnband"><div><h2>הגיע הזמן לגיבוי</h2><p>${DB.settings.lastBackup ? 'הגיבוי האחרון: ' + fmtDate(DB.settings.lastBackup) + '.' : 'עדיין לא הורד גיבוי.'} את המסמכים חובה לשמור 7 שנים מתום שנת המס, והנתונים נמצאים רק בדפדפן הזה.</p></div><a class="btn dark" href="#settings">להורדת גיבוי</a></div>` : ''}
+      ${SERVER && !DB.docs.length && localLeftovers() ? `<div class="setup warnband"><div><h2>נמצאו מסמכים שנשמרו בדפדפן</h2><p>בדפדפן הזה שמורים ${localLeftovers().docs.length} מסמכים מהגרסה הקודמת. אפשר להעביר אותם לשרת עם המספור המקורי. הייבוא אפשרי רק לפני הפקת המסמך הראשון בשרת.</p></div><button class="btn dark" id="impl">העברה לשרת</button></div>` : ''}
+      ${!SERVER && backupDue() ? `<div class="setup warnband"><div><h2>הגיע הזמן לגיבוי</h2><p>${DB.settings.lastBackup ? 'הגיבוי האחרון: ' + fmtDate(DB.settings.lastBackup) + '.' : 'עדיין לא הורד גיבוי.'} את המסמכים חובה לשמור 7 שנים מתום שנת המס, והנתונים נמצאים רק בדפדפן הזה.</p></div><a class="btn dark" href="#settings">להורדת גיבוי</a></div>` : ''}
       ${needSetup() ? `<div class="setup"><div><h2>ברוכים הבאים</h2><p>לפני הפקת המסמך הראשון יש למלא את פרטי החובה של העסק: שם, מספר עוסק או ח.פ., כתובת וטלפון. הפרטים יופיעו בכל מסמך.</p></div><a class="btn dark" href="#settings">להגדרות העסק</a></div>` : ''}
       <section class="hero">
         <div class="hero-num">
@@ -141,6 +143,14 @@
         ${recent.length ? docTable(recent) : empty('עדיין לא הופקו מסמכים.', `<a class="btn primary" href="#new/${allowedTypes()[0]}">הפקת מסמך ראשון</a>`)}
       </section>`;
     if (s.bizName) document.title = 'חשבוניות · ' + s.bizName;
+    if ($('#impl')) $('#impl').onclick = () => confirmBox('העברת נתונים לשרת', 'כל המסמכים, הלקוחות וההגדרות מהדפדפן יועברו לשרת.', 'העברה', async () => {
+      try {
+        const r = await api('import', localLeftovers());
+        await loadServerState();
+        toast(r.imported + ' מסמכים הועברו לשרת', 'ok');
+        dashboard();
+      } catch (e) { toast(e.message, 'err'); }
+    });
   }
 
   function docTable(list) {
@@ -525,15 +535,31 @@
     const t = TYPES[draft.type];
     confirmBox('הפקת ' + t.name + ' מס\' ' + nextNumber(draft.type),
       `ל${esc(draft.customer.name)} על סך <b>${money(c.total)}</b>.<br>${t.fiscal ? 'לאחר ההפקה לא ניתן לערוך או למחוק את המסמך. תיקון נעשה באמצעות חשבונית זיכוי.' : 'לאחר ההפקה לא ניתן לערוך את המסמך, אפשר רק לבטל אותו.'}`,
-      'הפקה', () => {
+      'הפקה', async () => {
         const d = draft;
         d.lines = (d.lines || []).filter(l => l.desc.trim());
         if (d.saveCustomer) upsertCustomer(d.customer);
         delete d.saveCustomer;
         delete d.tried;
         if (!t.lines) d.lines = [];
-        const doc = issueDoc(d);
-        sealDoc(doc).catch(console.error);
+        let doc;
+        if (SERVER) {
+          try {
+            toast('מפיק…');
+            const r = await api('issue', d);
+            doc = r.doc;
+            DB.docs.push(doc);
+            DB.settings.counters = r.counters;
+            const src = doc.refId && getDoc(doc.refId);
+            if (src && src.type === 'quote') src.status = 'converted';
+          } catch (e) {
+            toast(e.message, 'err');
+            return;
+          }
+        } else {
+          doc = issueDoc(d);
+          sealDoc(doc).catch(console.error);
+        }
         draft = null;
         toast(docLabel(doc) + ' הופקה בהצלחה', 'ok');
         location.hash = '#doc/' + doc.id;
@@ -559,7 +585,7 @@
     return `<article class="paper">
       <header class="p-head">
         <div class="p-biz">
-          ${b.logo ? `<img src="${esc(b.logo)}" alt="" class="p-logo">` : ''}
+          ${b.logo || (b.logoRef && LOGOS[b.logoRef]) ? `<img src="${esc(b.logo || LOGOS[b.logoRef])}" alt="" class="p-logo">` : ''}
           <div><h2>${esc(b.bizName) || 'שם העסק'}</h2>
           <p>${BIZ_TYPES[b.bizType] ? BIZ_TYPES[b.bizType].idLabel : ''} ${esc(b.taxId)}</p>
           <p>${[b.address, b.phone, b.email, b.website].filter(Boolean).map(esc).join(' · ')}</p></div>
@@ -650,6 +676,7 @@
           <div class="stack-btns">
             <button class="btn primary" id="print">הדפסה / שמירה כ-PDF (${nextLabel(d)})</button>
             ${d.printCount ? '' : '<button class="btn ghost" id="printcopy">הדפסת העתק בלבד</button>'}
+            ${SERVER ? `<a class="btn ghost pdfdl" href="${API_URL}?a=pdf&id=${encodeURIComponent(d.id)}">הורדת PDF חתום (${nextLabel(d)})</a>` : ''}
             ${actions}
             <a class="btn ghost" href="#new/${d.type}/${d.id}" id="dup">שכפול למסמך חדש</a>
             ${mail ? `<a class="btn ghost send" href="${mail}">שליחה בדוא"ל</a>` : ''}
@@ -669,22 +696,31 @@
             ${d.allocation ? `<dt>מספר הקצאה</dt><dd>${esc(d.allocation)}</dd>` : ''}
             <dt>שלמות</dt><dd id="integ">בבדיקה…</dd>
           </dl>
-          ${events.length ? `<details class="audit"><summary>יומן פעולות (${events.length})</summary><ul>${events.map(e => `<li><span class="nw">${new Date(e.at).toLocaleString('he-IL')}</span> ${esc(LOG_KINDS[e.kind] || e.kind)}</li>`).join('')}</ul></details>` : ''}
+          ${events.length ? `<details class="audit"><summary>יומן פעולות (${events.length})</summary><ul>${events.map(e => `<li><span class="nw">${new Date(e.at).toLocaleString('he-IL')}</span> ${esc(LOG_KINDS[e.kind] || LOG_KINDS_EXTRA[e.kind] || e.kind)}</li>`).join('')}</ul></details>` : ''}
           ${t.fiscal ? '<p class="muted small">מסמך חשבונאי שהופק אינו ניתן לעריכה או למחיקה. לתיקון יש להפיק חשבונית זיכוי.</p>' : ''}
         </div>
         <div class="sheet" id="sheet">${paper(d, nextLabel(d))}</div>
       </section>`;
 
-    const doPrint = (copyOnly) => {
-      const label = copyOnly ? 'העתק' : nextLabel(d);
+    const doPrint = async (copyOnly) => {
+      let label = copyOnly ? 'העתק' : nextLabel(d);
+      if (SERVER) {
+        try {
+          const r = await api('print', { id: d.id, copy: copyOnly });
+          label = r.label;
+          d.printCount = r.printCount;
+        } catch (e) { return toast(e.message, 'err'); }
+      }
       $('#sheet').innerHTML = paper(d, label);
       const old = document.title;
       document.title = TYPES[d.type].name + ' ' + d.number + ' - ' + d.customer.name;
       try { window.print(); } catch (e) { toast('הדפסה אינה זמינה בדפדפן זה', 'err'); }
       document.title = old;
-      logEvent(!copyOnly && !d.printCount ? 'print' : 'copy', d.id, label);
-      if (!copyOnly) d.printCount = (d.printCount || 0) + 1;
-      save();
+      if (!SERVER) {
+        logEvent(!copyOnly && !d.printCount ? 'print' : 'copy', d.id, label);
+        if (!copyOnly) d.printCount = (d.printCount || 0) + 1;
+        save();
+      }
       docView(id);
     };
     $('#print').onclick = () => doPrint(false);
@@ -698,10 +734,20 @@
       $$('.nav a').forEach(x => x.classList.toggle('on', x.dataset.nav === 'docs'));
       renderForm();
     };
+    $$('.pdfdl').forEach(a => a.addEventListener('click', () => {
+      setTimeout(() => loadServerState().then(() => { if (location.hash === '#doc/' + id) docView(id); }).catch(() => {}), 2000);
+    }));
     $$('.send').forEach(a => a.addEventListener('click', () => { logEvent('send', d.id, a.textContent); save(); }));
     (async () => {
       const el = $('#integ');
       if (!el) return;
+      if (SERVER) {
+        try {
+          const r = await api('verify&id=' + encodeURIComponent(d.id));
+          el.innerHTML = r.ok ? '<span class="ok">✓ לא שונה מאז ההפקה</span>' : `<span class="bad">✗ ${esc(r.problems.join(' · '))}</span>`;
+        } catch (e) { el.textContent = 'הבדיקה נכשלה'; }
+        return;
+      }
       if (!d.hash) { el.textContent = 'לא נחתם'; return; }
       try {
         const ok = (await sha256(d.prevHash + '|' + docPayload(d))) === d.hash;
@@ -709,6 +755,10 @@
       } catch (e) { el.textContent = 'לא ניתן לבדוק בדפדפן זה'; }
     })();
     if ($('#cancel')) $('#cancel').onclick = () => confirmBox('ביטול ' + docLabel(d), 'המסמך יסומן כמבוטל ויישאר ברשימה לצורך תיעוד. לא ניתן לבטל את הפעולה.', 'ביטול המסמך', () => {
+      if (SERVER) {
+        api('cancel', { id: d.id }).then(() => { d.status = 'cancelled'; toast('המסמך בוטל'); docView(id); }).catch(e => toast(e.message, 'err'));
+        return;
+      }
       d.status = 'cancelled'; logEvent('cancel', d.id, docLabel(d)); save(); toast('המסמך בוטל'); docView(id);
     }, true);
   }
@@ -855,7 +905,8 @@
     const yearRecv = DB.docs.filter(d => d.type === 'receipt' && d.status !== 'cancelled' && d.date.startsWith(String(new Date().getFullYear()))).reduce((s, d) => s + d.totals.total, 0);
 
     view.innerHTML = `<section class="band">
-      <div class="row-head"><h1>דוחות</h1><button class="btn ghost" id="repexp">ייצוא מסמכי התקופה (CSV)</button></div>
+      <div class="row-head"><h1>דוחות</h1><div class="btns"><button class="btn ghost" id="repexp">ייצוא מסמכי התקופה (CSV)</button>
+        ${SERVER ? `<a class="btn ghost" href="${API_URL}?a=bkmv&from=${rep.from}&to=${rep.to}">ייצוא במבנה אחיד (BKMVDATA)</a>` : ''}</div></div>
       <div class="filters">
         <label>תקופה<select id="rp"><option value="">מותאם אישית</option>${Object.keys(P).map(k => `<option ${P[k][0] === rep.from && P[k][1] === rep.to ? 'selected' : ''}>${k}</option>`).join('')}</select></label>
         <label>מתאריך<input type="date" id="rf" value="${rep.from}"></label>
@@ -920,19 +971,20 @@
         </fieldset>
         <div class="actions"><button class="btn primary lg">שמירת ההגדרות</button></div>
       </form>
+      ${SERVER ? serverSection() : ''}
       <fieldset><legend>גיבוי ושחזור</legend>
-        <p class="muted small">כל הנתונים נשמרים בדפדפן במחשב זה בלבד. חובה לשמור מסמכים 7 שנים מתום שנת המס: הורידו גיבוי באופן קבוע ושמרו אותו בשני מקומות לפחות (למשל מחשב וענן).</p>
+        <p class="muted small">${SERVER ? 'הנתונים וקובצי המקור נשמרים בשרת. חובה לשמור מסמכים 7 שנים מתום שנת המס: הפעילו גיבוי אוטומטי של מסד הנתונים והקבצים ב-Hostinger, והורידו מדי פעם גם גיבוי מכאן.' : 'כל הנתונים נשמרים בדפדפן במחשב זה בלבד. חובה לשמור מסמכים 7 שנים מתום שנת המס: הורידו גיבוי באופן קבוע ושמרו אותו בשני מקומות לפחות (למשל מחשב וענן).'}</p>
         <p><b>הגיבוי האחרון:</b> ${s.lastBackup ? fmtDate(s.lastBackup) : 'טרם בוצע'}</p>
         <div class="btns"><button class="btn ghost" id="bk">הורדת גיבוי (JSON)</button>
         <label class="btn ghost file">שחזור מגיבוי<input type="file" id="rs" accept="application/json,.json" hidden></label>
-        <button class="btn danger-ghost" id="wipe">מחיקת כל הנתונים</button></div>
+        ${SERVER ? '' : '<button class="btn danger-ghost" id="wipe">מחיקת כל הנתונים</button>'}</div>
       </fieldset>
       <fieldset><legend>בקרה ותאימות</legend>
         <p class="muted small">כל מסמך שהופק נחתם בקוד אימות (גיבוב SHA-256) שמשורשר למסמך הקודם. הבדיקה מגלה שינוי של מסמך, מחיקה או מספור כפול. זו אינה חתימה אלקטרונית מאושרת לפי חוק חתימה אלקטרונית.</p>
         <div class="btns"><button class="btn ghost" id="verify">בדיקת שלמות המסמכים</button><button class="btn ghost" id="logexp">ייצוא יומן הפעולות (CSV)</button></div>
         <div id="verres"></div>
         <details class="audit"><summary>יומן פעולות (${DB.log.length})</summary>
-          ${DB.log.length ? `<div class="scroll"><table class="list"><thead><tr><th>מועד</th><th>פעולה</th><th>פרטים</th></tr></thead><tbody>${DB.log.slice(-200).reverse().map(e => `<tr><td class="nw">${new Date(e.at).toLocaleString('he-IL')}</td><td>${esc(LOG_KINDS[e.kind] || e.kind)}</td><td>${e.docId && getDoc(e.docId) ? `<a href="#doc/${e.docId}">${esc(e.info || docLabel(getDoc(e.docId)))}</a>` : esc(e.info)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">היומן ריק.</p>'}
+          ${DB.log.length ? `<div class="scroll"><table class="list"><thead><tr><th>מועד</th><th>פעולה</th><th>פרטים</th></tr></thead><tbody>${DB.log.slice(-200).reverse().map(e => `<tr><td class="nw">${new Date(e.at).toLocaleString('he-IL')}</td><td>${esc(LOG_KINDS[e.kind] || LOG_KINDS_EXTRA[e.kind] || e.kind)}</td><td>${e.docId && getDoc(e.docId) ? `<a href="#doc/${e.docId}">${esc(e.info || docLabel(getDoc(e.docId)))}</a>` : esc(e.info)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">היומן ריק.</p>'}
         </details>
       </fieldset>
     </section>`;
@@ -988,6 +1040,10 @@
           const data = JSON.parse(r.result);
           if (!data || !data.settings || !Array.isArray(data.docs)) throw new Error('bad');
           confirmBox('שחזור מגיבוי', `הגיבוי מכיל ${data.docs.length} מסמכים ו-${(data.customers || []).length} לקוחות. הנתונים הקיימים יוחלפו.`, 'שחזור', () => {
+            if (SERVER) {
+              api('import', data).then(loadServerState).then(() => { toast('הנתונים יובאו לשרת', 'ok'); settings(); }).catch(er => toast(er.message, 'err'));
+              return;
+            }
             localStorage.setItem(DB_KEY, JSON.stringify(data));
             DB = load(); logEvent('restore'); save(); toast('הנתונים שוחזרו', 'ok'); settings();
           }, true);
@@ -997,13 +1053,17 @@
     };
     $('#verify').onclick = async () => {
       $('#verres').innerHTML = '<p class="muted">בודק…</p>';
-      const probs = await verifyChain();
+      let probs;
+      if (SERVER) {
+        try { probs = (await api('verify')).problems; } catch (e) { probs = [e.message]; }
+      } else probs = await verifyChain();
       $('#verres').innerHTML = probs.length
         ? `<ul class="checks">${probs.map(x => `<li class="err">${esc(x)}</li>`).join('')}</ul>`
         : `<ul class="checks"><li class="okline">כל ${DB.docs.length} המסמכים תקינים: לא שונו, לא נמחקו ואין מספרים כפולים.</li></ul>`;
     };
-    $('#logexp').onclick = () => download('audit-log-' + today() + '.csv', csv([['מועד', 'פעולה', 'מסמך', 'פרטים']].concat(DB.log.map(e => [new Date(e.at).toLocaleString('he-IL'), LOG_KINDS[e.kind] || e.kind, e.docId && getDoc(e.docId) ? docLabel(getDoc(e.docId)) : '', e.info]))), 'text/csv;charset=utf-8');
-    $('#wipe').onclick = () => (DB.docs.length && s.lastBackup !== today()) ? toast('לפני מחיקה יש להוריד גיבוי היום', 'err') : modal(`<h2>מחיקת כל הנתונים</h2><p>כל המסמכים, הלקוחות וההגדרות יימחקו מהדפדפן. חובה לשמור מסמכים חשבונאיים 7 שנים, לכן הורידו גיבוי לפני כן.</p>
+    $('#logexp').onclick = () => download('audit-log-' + today() + '.csv', csv([['מועד', 'פעולה', 'מסמך', 'פרטים']].concat(DB.log.map(e => [new Date(e.at).toLocaleString('he-IL'), LOG_KINDS[e.kind] || LOG_KINDS_EXTRA[e.kind] || e.kind, e.docId && getDoc(e.docId) ? docLabel(getDoc(e.docId)) : '', e.info]))), 'text/csv;charset=utf-8');
+    bindServerSection();
+    if ($('#wipe')) $('#wipe').onclick = () => (DB.docs.length && s.lastBackup !== today()) ? toast('לפני מחיקה יש להוריד גיבוי היום', 'err') : modal(`<h2>מחיקת כל הנתונים</h2><p>כל המסמכים, הלקוחות וההגדרות יימחקו מהדפדפן. חובה לשמור מסמכים חשבונאיים 7 שנים, לכן הורידו גיבוי לפני כן.</p>
       <label>להמשך הקלידו: מחיקה<input id="wc"></label>
       <div class="actions"><button class="btn danger" id="wok">מחיקה</button><button class="btn ghost" data-close>ביטול</button></div>`, body => {
       $('#wok', body).onclick = () => {
@@ -1013,12 +1073,94 @@
     });
   }
 
+  /* ---------- שרת: חשבון, רשות המסים, חתימה ---------- */
+  function serverSection() {
+    const ita = SERVER.ita || {};
+    return `<fieldset><legend>שרת וחיבורים</legend>
+      <p>מחובר כ-<b>${esc(SERVER.user)}</b> · <button type="button" class="btn ghost sm" id="logout">יציאה</button></p>
+      <h3>רשות המסים: מספרי הקצאה</h3>
+      <p>${!ita.enabled ? 'החיבור לא הוגדר בקובץ config.php. עד אז מזינים מספרי הקצאה ידנית.'
+        : ita.connected ? `<span class="ok">✓ מחובר (${esc(ita.environment)})</span>. מספר הקצאה יתבקש אוטומטית בעת ההפקה.`
+        : 'החיבור מוגדר אך עדיין לא אושר באזור האישי ברשות המסים.'}</p>
+      <div class="btns">${ita.enabled && !ita.connected ? `<a class="btn primary" href="${API_URL}?a=ita_connect">חיבור לרשות המסים</a>` : ''}
+      ${ita.connected ? '<button type="button" class="btn ghost" id="itaoff">ניתוק</button>' : ''}</div>
+      <h3>חתימה אלקטרונית על PDF</h3>
+      <p>${SERVER.signature ? '<span class="ok">✓ פעילה</span>: כל קובץ PDF נחתם בתעודה שהוגדרה.' : 'לא הוגדרה תעודה. קובצי ה-PDF נשמרים בארכיון עם קוד אימות, ללא חתימה אלקטרונית.'}</p>
+      <h3>שינוי סיסמה</h3>
+      <form id="pwf" class="grid2" novalidate>
+        <label>סיסמה נוכחית<input type="password" name="current" autocomplete="current-password"></label>
+        <label>סיסמה חדשה (10 תווים לפחות)<input type="password" name="next" autocomplete="new-password"></label>
+        <div class="full"><button class="btn ghost">עדכון סיסמה</button></div>
+      </form>
+    </fieldset>`;
+  }
+
+  function bindServerSection() {
+    if (!SERVER) return;
+    $('#logout').onclick = () => api('logout', {}).finally(() => location.reload());
+    if ($('#itaoff')) $('#itaoff').onclick = () => api('ita_disconnect', {}).then(loadServerState).then(settings).catch(e => toast(e.message, 'err'));
+    $('#pwf').onsubmit = e => {
+      e.preventDefault();
+      api('password', Object.fromEntries(new FormData(e.target).entries()))
+        .then(() => { e.target.reset(); toast('הסיסמה עודכנה', 'ok'); }).catch(er => toast(er.message, 'err'));
+    };
+  }
+
+  function authScreen(kind) {
+    $$('.nav').forEach(n => { n.hidden = true; });
+    view.innerHTML = `<section class="band narrow auth">
+      <h1>${kind === 'setup' ? 'הגדרה ראשונית' : 'כניסה'}</h1>
+      <p class="muted">${kind === 'setup' ? 'יוצרים משתמש לבעל העסק. רק מי שיודע את הסיסמה יוכל להפיק ולצפות במסמכים.' : 'המערכת מחוברת לשרת. יש להיכנס כדי להמשיך.'}</p>
+      <form id="af" novalidate>
+        <label>שם משתמש<input name="username" autocomplete="username" required></label>
+        <label>סיסמה${kind === 'setup' ? ' (10 תווים לפחות)' : ''}<input name="password" type="password" autocomplete="${kind === 'setup' ? 'new-password' : 'current-password'}" required></label>
+        <div class="actions"><button class="btn primary lg">${kind === 'setup' ? 'יצירת משתמש' : 'כניסה'}</button></div>
+      </form></section>`;
+    $('#af').onsubmit = async e => {
+      e.preventDefault();
+      try {
+        await api(kind, Object.fromEntries(new FormData(e.target).entries()));
+        await loadServerState();
+        $$('.nav').forEach(n => { n.hidden = false; });
+        route();
+      } catch (er) { toast(er.message, 'err'); }
+    };
+  }
+
+  /* נתונים שנשמרו בדפדפן לפני המעבר לשרת */
+  function localLeftovers() {
+    try {
+      const raw = localStorage.getItem(DB_KEY);
+      const d = raw && JSON.parse(raw);
+      return d && Array.isArray(d.docs) && d.docs.length ? d : null;
+    } catch (e) { return null; }
+  }
+
+  window.addEventListener('pay-error', e => toast(e.detail, 'err'));
+
   /* ---------- התחלה ---------- */
   if (!(() => { try { localStorage.setItem('pay.t', '1'); localStorage.removeItem('pay.t'); return true; } catch (e) { return false; } })()) {
     $('#storage-warn').hidden = false;
   }
+  async function boot() {
+    let sess = null;
+    if (location.protocol.startsWith('http')) {
+      try { sess = await api('session'); } catch (e) { sess = null; }
+    }
+    if (sess && sess.server) {
+      document.body.classList.add('server');
+      $('#storage-warn').hidden = true;
+      if (sess.needsSetup) return authScreen('setup');
+      if (!sess.loggedIn) return authScreen('login');
+      await loadServerState();
+      return route();
+    }
+    await sealLocal();
+    route();
+  }
+
   /* מסמכים שהופקו לפני הוספת קוד האימות נחתמים פעם אחת, לפי סדר ההפקה */
-  (async () => {
+  async function sealLocal() {
     if (window.crypto && crypto.subtle && DB.docs.some(d => !d.hash)) {
       let prev = '0';
       for (const d of DB.docs) {
@@ -1028,5 +1170,6 @@
       logEvent('seal', '', 'חתימת מסמכים קיימים');
       save();
     }
-  })().catch(console.error).finally(route);
+  }
+  boot().catch(e => { console.error(e); toast(e.message, 'err'); route(); });
 }

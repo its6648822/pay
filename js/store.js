@@ -66,7 +66,47 @@ function load() {
   }
 }
 
+/* ---------- מצב שרת ----------
+   כשהאתר רץ על שרת עם תיקיית api, הנתונים נשמרים במסד הנתונים והמסמכים מופקים בשרת.
+   בלי שרת (קובץ מקומי או GitHub Pages) הכול נשמר בדפדפן כמו קודם. */
+const API_URL = 'api/index.php';
+let SERVER = null;
+let LOGOS = {};
+const LOG_KINDS_EXTRA = { setup: 'הגדרה ראשונית', login: 'כניסה', password: 'שינוי סיסמה', import: 'ייבוא נתונים', bkmv: 'ייצוא מבנה אחיד', ita: 'רשות המסים', pdf_error: 'שגיאת PDF', other: 'אחר' };
+
+async function api(action, body) {
+  let res;
+  try {
+    res = await fetch(API_URL + '?a=' + action, {
+      method: body === undefined ? 'GET' : 'POST', credentials: 'same-origin',
+      headers: { 'X-Pay': '1', 'Content-Type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  } catch (e) { throw new Error('אין תקשורת עם השרת'); }
+  let j;
+  try { j = await res.json(); } catch (e) { const er = new Error('תשובה לא תקינה מהשרת'); er.status = res.status; throw er; }
+  if (!res.ok) { const er = new Error(j.error || 'שגיאה'); er.status = res.status; throw er; }
+  return j;
+}
+
+async function loadServerState() {
+  const st = await api('state');
+  DB = { settings: st.settings, customers: st.customers, items: st.items, docs: st.docs, log: st.log };
+  LOGOS = st.logos || {};
+  SERVER = st.server || {};
+}
+
+async function syncServer() {
+  try {
+    const r = await api('sync', { settings: DB.settings, customers: DB.customers, items: DB.items });
+    if (r.counters) DB.settings.counters = r.counters;
+  } catch (e) {
+    window.dispatchEvent(new CustomEvent('pay-error', { detail: 'השמירה בשרת נכשלה: ' + e.message }));
+  }
+}
+
 function save() {
+  if (SERVER) { clearTimeout(save.t); save.t = setTimeout(syncServer, 300); return true; }
   try {
     localStorage.setItem(DB_KEY, JSON.stringify(DB));
     return true;
@@ -202,6 +242,11 @@ const LOG_KINDS = {
 };
 function logEvent(kind, docId, info) {
   DB.log.push({ at: new Date().toISOString(), kind, docId: docId || '', info: info || '' });
+  if (SERVER) {
+    // הפקה, הדפסה וביטול נרשמים בשרת עצמו
+    if (['send', 'backup', 'settings'].includes(kind)) api('log', { kind, docId: docId || '', info: info || '' }).catch(() => {});
+    return;
+  }
   if (DB.log.length > 5000) DB.log = DB.log.slice(-5000);
 }
 
