@@ -1,0 +1,954 @@
+/* ממשק המשתמש: ניתוב, מסכים, טופס מסמך, תצוגה והדפסה */
+'use strict';
+{
+  const $ = (sel, root = document) => root.querySelector(sel);
+  const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+  const view = $('#view');
+  let draft = null;
+
+  /* ---------- הודעות וחלונות ---------- */
+  function toast(msg, kind = '') {
+    const t = $('#toast');
+    t.textContent = msg;
+    t.className = 'show ' + kind;
+    clearTimeout(toast.tm);
+    toast.tm = setTimeout(() => { t.className = ''; }, 3200);
+  }
+
+  function modal(html, mount) {
+    const m = $('#modal');
+    $('#modal-body').innerHTML = html;
+    m.hidden = false;
+    document.body.classList.add('modal-open');
+    const first = $('#modal-body input, #modal-body select, #modal-body textarea, #modal-body button');
+    if (first) first.focus();
+    if (mount) mount($('#modal-body'));
+  }
+  function closeModal() {
+    $('#modal').hidden = true;
+    document.body.classList.remove('modal-open');
+  }
+  $('#modal').addEventListener('click', e => { if (e.target.id === 'modal' || e.target.closest('[data-close]')) closeModal(); });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#modal').hidden) closeModal(); });
+
+  function confirmBox(title, text, okLabel, onOk, danger) {
+    modal(`<h2>${esc(title)}</h2><p>${text}</p>
+      <div class="actions"><button class="btn ${danger ? 'danger' : 'primary'}" id="ok">${esc(okLabel)}</button>
+      <button class="btn ghost" data-close>ביטול</button></div>`, body => {
+      $('#ok', body).onclick = () => { closeModal(); onOk(); };
+    });
+  }
+
+  const badge = st => `<span class="badge st-${st}">${STATUS[st]}</span>`;
+  const empty = (text, action = '') => `<div class="empty"><p>${text}</p>${action}</div>`;
+
+  function download(name, content, mime) {
+    const blob = new Blob([content], { type: mime });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
+  }
+
+  function csv(rows) {
+    const cell = v => {
+      const s = String(v == null ? '' : v);
+      return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+    };
+    return '﻿' + rows.map(r => r.map(cell).join(',')).join('\r\n');
+  }
+
+  /* ---------- ניתוב ---------- */
+  function route() {
+    closeModal();
+    const [name, a, b] = (location.hash.slice(1) || 'dashboard').split('/');
+    $$('.nav a').forEach(x => x.classList.toggle('on', x.dataset.nav === (name === 'doc' || name === 'new' ? 'docs' : name === 'customer' ? 'customers' : name)));
+    window.scrollTo(0, 0);
+    const views = { dashboard, docs: docsList, new: () => newDoc(a, b), doc: () => docView(a), customers, customer: () => customerView(a), items, reports, settings };
+    (views[name] || dashboard)();
+  }
+  window.addEventListener('hashchange', route);
+
+  function needSetup() {
+    const s = DB.settings;
+    return !s.bizName.trim() || !s.taxId.trim();
+  }
+
+  /* ---------- לוח בקרה ---------- */
+  function monthIncome(y, m) {
+    const key = y + '-' + pad(m);
+    return DB.docs.filter(d => d.date.startsWith(key) && d.status !== 'cancelled').reduce((s, d) => {
+      if (isPatur()) return d.type === 'receipt' ? s + d.totals.total : s;
+      if (d.type === 'tax' || d.type === 'taxreceipt') return s + d.totals.net;
+      if (d.type === 'credit') return s - d.totals.net;
+      return s;
+    }, 0);
+  }
+
+  function dashboard() {
+    const s = DB.settings;
+    const now = new Date();
+    const months = [];
+    for (let i = 11; i >= 0; i--) {
+      const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+      months.push({ label: d.toLocaleDateString('he-IL', { month: 'short' }), v: monthIncome(d.getFullYear(), d.getMonth() + 1) });
+    }
+    const max = Math.max(1, ...months.map(m => m.v));
+    const cur = months[11].v, prev = months[10].v;
+    const key = toISO(now).slice(0, 7);
+    const monthDocs = DB.docs.filter(d => d.date.startsWith(key));
+    const vat = monthDocs.reduce((t, d) => t + (d.type === 'credit' ? -d.totals.vat : (d.type === 'tax' || d.type === 'taxreceipt') ? d.totals.vat : 0), 0);
+    const collected = monthDocs.reduce((t, d) => t + (d.type === 'receipt' || d.type === 'taxreceipt' ? d.totals.paid + d.totals.withholding : 0), 0);
+    const open = DB.docs.filter(d => d.type === 'tax').reduce((t, d) => t + Math.max(0, balance(d)), 0);
+    const recent = DB.docs.slice().sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 8);
+    const diff = prev ? Math.round((cur - prev) / prev * 100) : null;
+
+    view.innerHTML = `
+      ${needSetup() ? `<div class="setup"><div><h2>ברוכים הבאים</h2><p>לפני הפקת המסמך הראשון יש למלא את פרטי העסק: שם, מספר עוסק או ח.פ. וכתובת. הפרטים יופיעו בכל מסמך.</p></div><a class="btn dark" href="#settings">להגדרות העסק</a></div>` : ''}
+      <section class="hero">
+        <div class="hero-num">
+          <span class="lbl">${isPatur() ? 'תקבולים' : 'הכנסות לפני מע"מ'} החודש</span>
+          <strong>${money(cur)}</strong>
+          <span class="chg">${diff == null ? 'אין נתונים לחודש הקודם' : (diff >= 0 ? '▲ ' : '▼ ') + Math.abs(diff) + '% לעומת החודש הקודם'}</span>
+        </div>
+        <div class="bars" role="img" aria-label="הכנסות ב-12 החודשים האחרונים">
+          ${months.map(m => `<div class="bar" title="${esc(m.label)}: ${money(m.v)}"><i style="height:${Math.max(2, m.v / max * 100)}%"></i><span>${esc(m.label)}</span></div>`).join('')}
+        </div>
+      </section>
+      <section class="kpis">
+        ${isPatur() ? '' : `<div><span>מע"מ עסקאות החודש</span><b>${money(vat)}</b></div>`}
+        <div><span>נגבה החודש</span><b>${money(collected)}</b></div>
+        <div><span>חשבוניות פתוחות לגבייה</span><b>${money(open)}</b></div>
+        <div><span>מסמכים החודש</span><b>${monthDocs.length}</b></div>
+      </section>
+      <section class="band">
+        <h2>מסמך חדש</h2>
+        <div class="quick">
+          ${allowedTypes().map(t => `<a href="#new/${t}" class="q q-${t}"><b>${TYPES[t].name}</b><small>${TYPES[t].code ? 'קוד ' + TYPES[t].code + ' · ' : ''}הבא: ${nextNumber(t)}</small></a>`).join('')}
+        </div>
+      </section>
+      <section class="band">
+        <div class="row-head"><h2>מסמכים אחרונים</h2><a href="#docs">לכל המסמכים</a></div>
+        ${recent.length ? docTable(recent) : empty('עדיין לא הופקו מסמכים.', `<a class="btn primary" href="#new/${allowedTypes()[0]}">הפקת מסמך ראשון</a>`)}
+      </section>`;
+    if (s.bizName) document.title = 'חשבוניות · ' + s.bizName;
+  }
+
+  function docTable(list) {
+    return `<div class="scroll"><table class="list stack">
+      <thead><tr><th>מסמך</th><th>מספר</th><th>תאריך</th><th>לקוח</th><th class="n">סכום</th><th>סטטוס</th><th class="n">יתרה</th></tr></thead>
+      <tbody>${list.map(d => {
+        const st = status(d), b = balance(d);
+        return `<tr class="link" data-href="#doc/${d.id}">
+          <td><a href="#doc/${d.id}">${TYPES[d.type].name}</a></td><td>${d.number}</td><td class="nw">${fmtDate(d.date)}</td>
+          <td>${esc(d.customer.name)}</td><td class="n nw">${TYPES[d.type].negative ? '−' : ''}${money(d.totals.total)}</td>
+          <td>${badge(st)}</td><td class="n nw">${b > 0 ? money(b) : ''}</td></tr>`;
+      }).join('')}</tbody></table></div>`;
+  }
+  view.addEventListener('click', e => {
+    const tr = e.target.closest('tr.link');
+    if (tr && !e.target.closest('a,button')) location.hash = tr.dataset.href;
+  });
+
+  /* ---------- רשימת מסמכים ---------- */
+  const filt = { type: '', status: '', q: '', from: '', to: '' };
+  function docsList() {
+    view.innerHTML = `
+      <section class="band">
+        <div class="row-head"><h1>מסמכים</h1>
+          <div class="btns"><button class="btn ghost" id="exp">ייצוא לאקסל (CSV)</button><a class="btn primary" href="#new/${allowedTypes()[0]}">מסמך חדש</a></div></div>
+        <div class="filters">
+          <label>חיפוש<input id="fq" type="search" placeholder="לקוח, מספר או תיאור" value="${esc(filt.q)}"></label>
+          <label>סוג<select id="ft"><option value="">הכול</option>${TYPE_ORDER.map(t => `<option value="${t}" ${filt.type === t ? 'selected' : ''}>${TYPES[t].name}</option>`).join('')}</select></label>
+          <label>סטטוס<select id="fs"><option value="">הכול</option>${Object.keys(STATUS).map(k => `<option value="${k}" ${filt.status === k ? 'selected' : ''}>${STATUS[k]}</option>`).join('')}</select></label>
+          <label>מתאריך<input id="ff" type="date" value="${filt.from}"></label>
+          <label>עד תאריך<input id="fto" type="date" value="${filt.to}"></label>
+        </div>
+        <div id="dl"></div>
+      </section>`;
+    const draw = () => {
+      const list = filtered();
+      $('#dl').innerHTML = list.length
+        ? `<p class="muted">${list.length} מסמכים · סה"כ ${money(list.reduce((s, d) => s + (TYPES[d.type].negative ? -1 : 1) * d.totals.total, 0))}</p>` + docTable(list)
+        : empty(DB.docs.length ? 'אין מסמכים שתואמים לסינון.' : 'עדיין לא הופקו מסמכים.');
+    };
+    const bind = (id, k) => $(id).addEventListener('input', e => { filt[k] = e.target.value; draw(); });
+    bind('#fq', 'q'); bind('#ft', 'type'); bind('#fs', 'status'); bind('#ff', 'from'); bind('#fto', 'to');
+    $('#exp').onclick = () => {
+      const list = filtered();
+      if (!list.length) return toast('אין מסמכים לייצוא', 'err');
+      download('documents-' + today() + '.csv', csv(docRows(list)), 'text/csv;charset=utf-8');
+    };
+    draw();
+  }
+
+  function filtered() {
+    const q = filt.q.trim().toLowerCase();
+    return DB.docs.filter(d => {
+      if (filt.type && d.type !== filt.type) return false;
+      if (filt.status && status(d) !== filt.status) return false;
+      if (filt.from && d.date < filt.from) return false;
+      if (filt.to && d.date > filt.to) return false;
+      if (q) {
+        const hay = [d.number, d.customer.name, d.customer.taxId, d.notes, ...(d.lines || []).map(l => l.desc)].join(' ').toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    }).sort((a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt));
+  }
+
+  function docRows(list) {
+    return [['סוג מסמך', 'קוד', 'מספר', 'תאריך', 'לקוח', 'מס\' עוסק/ת.ז. לקוח', 'לפני מע"מ', 'מע"מ', 'סה"כ', 'שולם', 'ניכוי במקור', 'מספר הקצאה', 'סטטוס', 'יתרה']]
+      .concat(list.map(d => {
+        const sg = TYPES[d.type].negative ? -1 : 1;
+        return [TYPES[d.type].name, TYPES[d.type].code || '', d.number, fmtDate(d.date), d.customer.name, d.customer.taxId,
+          sg * d.totals.net, sg * d.totals.vat, sg * d.totals.total, d.totals.paid, d.totals.withholding, d.allocation || '', STATUS[status(d)], balance(d) || ''];
+      }));
+  }
+
+  /* ---------- טופס מסמך חדש ---------- */
+  function blankLine() { return { desc: '', qty: 1, price: '', disc: '' }; }
+  function blankPay(amount) { return { method: 'transfer', date: today(), amount: amount || '' }; }
+
+  function newDraft(type, arg) {
+    const s = DB.settings;
+    const t = TYPES[type];
+    const d = {
+      type, date: today(), due: t.due ? addDays(today(), type === 'quote' ? 30 : num(s.payDays)) : '',
+      customer: { name: '', taxId: '', address: '', phone: '', email: '' },
+      lines: t.lines ? [blankLine()] : [], discPct: '', inclVat: false, vatExempt: false, exemptReason: '',
+      vatRate: s.vatRate, payments: t.pay ? [blankPay()] : [], withholding: '', allocation: '',
+      notes: s.defaultNotes || '', refId: '', saveCustomer: true,
+    };
+    if (arg && arg.startsWith('c:')) {
+      const c = DB.customers.find(x => x.id === arg.slice(2));
+      if (c) d.customer = pickCustomer(c);
+    } else if (arg) {
+      applyRef(d, arg);
+    }
+    return d;
+  }
+
+  const pickCustomer = c => ({ name: c.name || '', taxId: c.taxId || '', address: c.address || '', phone: c.phone || '', email: c.email || '' });
+
+  function applyRef(d, id) {
+    const src = getDoc(id);
+    d.refId = src ? id : '';
+    if (!src) return;
+    d.customer = Object.assign({}, src.customer);
+    const t = TYPES[d.type];
+    if (t.lines && src.lines && src.lines.length) {
+      d.lines = JSON.parse(JSON.stringify(src.lines));
+      d.discPct = src.discPct; d.inclVat = src.inclVat; d.vatExempt = src.vatExempt; d.exemptReason = src.exemptReason;
+    }
+    if (t.pay) {
+      const due = TYPES[src.type].billable ? balance(src) : src.totals.total;
+      d.payments = [blankPay(due > 0 ? due : '')];
+    }
+    if (d.type === 'credit') d.notes = 'זיכוי בגין ' + docLabel(src) + ' מתאריך ' + fmtDate(src.date);
+  }
+
+  /* מסמכים שאפשר לקשר אליהם לפי סוג המסמך החדש */
+  function refOptions(type) {
+    const ok = {
+      receipt: d => TYPES[d.type].billable && balance(d) > 0.009,
+      credit: d => (d.type === 'tax' || d.type === 'taxreceipt') && status(d) !== 'credited',
+      tax: d => ['quote', 'proforma', 'delivery'].includes(d.type) && !['cancelled', 'converted', 'paid'].includes(status(d)),
+      taxreceipt: d => ['quote', 'proforma', 'delivery'].includes(d.type) && !['cancelled', 'converted', 'paid'].includes(status(d)),
+      proforma: d => ['quote', 'delivery'].includes(d.type) && !['cancelled', 'converted'].includes(status(d)),
+      delivery: d => d.type === 'quote' && !['cancelled', 'converted'].includes(status(d)),
+      quote: () => false,
+    }[type];
+    return DB.docs.filter(ok).sort((a, b) => b.date.localeCompare(a.date));
+  }
+
+  function newDoc(type, arg) {
+    if (!TYPES[type] || !allowedTypes().includes(type)) type = allowedTypes()[0];
+    if (needSetup()) {
+      view.innerHTML = `<section class="band">${empty('כדי להפיק מסמכים צריך קודם למלא את פרטי העסק (שם ומספר עוסק / ח.פ.).', '<a class="btn primary" href="#settings">להגדרות העסק</a>')}</section>`;
+      return;
+    }
+    draft = newDraft(type, arg);
+    renderForm();
+  }
+
+  function renderForm() {
+    const d = draft, t = TYPES[d.type];
+    const refs = refOptions(d.type);
+    const refLabel = { receipt: 'תשלום עבור מסמך', credit: 'חשבונית שמזוכה', tax: 'על בסיס מסמך', taxreceipt: 'על בסיס מסמך', proforma: 'על בסיס מסמך', delivery: 'על בסיס הצעת מחיר' }[d.type];
+    const f = (id, label, val, type = 'text', extra = '') => `<label>${label}<input id="${id}" type="${type}" value="${esc(val)}" ${extra}></label>`;
+
+    view.innerHTML = `
+    <section class="editor">
+      <form class="form" id="docform" novalidate>
+        <div class="row-head"><h1>${t.name} חדשה</h1><span class="muted">מספר: ${nextNumber(d.type)}</span></div>
+        <div class="tabs" role="tablist">${allowedTypes().map(x => `<button type="button" role="tab" aria-selected="${x === d.type}" data-type="${x}">${TYPES[x].name}</button>`).join('')}</div>
+
+        ${refLabel ? `<fieldset><legend>קישור למסמך קודם</legend>
+          <label>${refLabel}<select id="f_ref"><option value="">ללא</option>${refs.map(r => `<option value="${r.id}" ${r.id === d.refId ? 'selected' : ''}>${esc(docLabel(r))} · ${esc(r.customer.name)} · ${money(TYPES[r.type].billable ? balance(r) || r.totals.total : r.totals.total)}</option>`).join('')}</select></label>
+          ${refs.length ? '' : '<p class="muted small">אין מסמכים מתאימים לקישור.</p>'}
+        </fieldset>` : ''}
+
+        <fieldset><legend>${d.type === 'receipt' ? 'התקבל מאת' : 'לקוח'}</legend>
+          <div class="grid2">
+            ${f('c_name', 'שם הלקוח *', d.customer.name, 'text', 'list="custlist" autocomplete="off"')}
+            ${f('c_taxId', 'ת.ז. / ח.פ. / עוסק', d.customer.taxId, 'text', 'inputmode="numeric"')}
+            ${f('c_address', 'כתובת', d.customer.address)}
+            ${f('c_phone', 'טלפון', d.customer.phone, 'tel')}
+            ${f('c_email', 'דוא"ל', d.customer.email, 'email')}
+            <label class="check"><input id="c_save" type="checkbox" ${d.saveCustomer ? 'checked' : ''}> שמירה בכרטיס הלקוחות</label>
+          </div>
+          <datalist id="custlist">${DB.customers.map(c => `<option value="${esc(c.name)}">`).join('')}</datalist>
+        </fieldset>
+
+        <fieldset><legend>פרטי המסמך</legend>
+          <div class="grid2">
+            ${f('f_date', 'תאריך המסמך', d.date, 'date')}
+            ${t.due ? f('f_due', t.due, d.due, 'date') : ''}
+            ${t.invoice ? f('f_alloc', 'מספר הקצאה (רשות המסים)', d.allocation, 'text', 'inputmode="numeric" placeholder="נדרש בחשבונית מעל הסף"') : ''}
+          </div>
+        </fieldset>
+
+        ${t.lines ? `<fieldset><legend>פריטים</legend>
+          <div id="lines">${linesHTML()}</div>
+          <button type="button" class="btn ghost sm" id="addline">+ הוספת שורה</button>
+          <datalist id="itemlist">${DB.items.map(i => `<option value="${esc(i.name)}">`).join('')}</datalist>
+          <div class="grid2 opts">
+            ${f('f_disc', 'הנחה כללית (%)', d.discPct, 'number', 'min="0" max="100" step="any"')}
+            ${isPatur() ? '' : f('f_vatrate', 'שיעור מע"מ (%)', d.vatRate, 'number', 'min="0" step="any"')}
+            ${isPatur() ? '' : `<label class="check"><input id="f_incl" type="checkbox" ${d.inclVat ? 'checked' : ''}> המחירים כוללים מע"מ</label>
+            <label class="check"><input id="f_exempt" type="checkbox" ${d.vatExempt ? 'checked' : ''}> עסקה פטורה ממע"מ</label>`}
+            ${d.vatExempt && !isPatur() ? f('f_reason', 'סיבת הפטור', d.exemptReason, 'text', 'placeholder="למשל: ייצוא שירותים, אילת"') : ''}
+          </div>
+        </fieldset>` : ''}
+
+        ${t.pay ? `<fieldset><legend>אמצעי תשלום</legend>
+          <div id="pays">${paysHTML()}</div>
+          <button type="button" class="btn ghost sm" id="addpay">+ הוספת אמצעי תשלום</button>
+          <div class="grid2 opts">${f('f_wh', 'ניכוי מס במקור (₪)', d.withholding, 'number', 'min="0" step="0.01"')}</div>
+        </fieldset>` : ''}
+
+        <fieldset><legend>הערות</legend>
+          <label class="sr" for="f_notes">הערות</label><textarea id="f_notes" rows="3" placeholder="יופיע בתחתית המסמך">${esc(d.notes)}</textarea>
+        </fieldset>
+
+        <div id="checks"></div>
+        <div class="sticky-act">
+          <div id="sum"></div>
+          <button type="submit" class="btn primary lg">הפקת ${t.name}</button>
+        </div>
+      </form>
+      <aside class="preview" aria-label="תצוגה מקדימה"><div class="pv-label">תצוגה מקדימה</div><div id="pv"></div></aside>
+    </section>`;
+
+    const form = $('#docform');
+    form.addEventListener('input', onInput);
+    form.addEventListener('change', onChange);
+    form.addEventListener('submit', e => { e.preventDefault(); tryIssue(); });
+    form.addEventListener('click', e => {
+      const tab = e.target.closest('[data-type]');
+      if (tab) {
+        readForm();
+        const keep = { customer: draft.customer, lines: draft.lines, notes: draft.notes, saveCustomer: draft.saveCustomer };
+        draft = newDraft(tab.dataset.type);
+        if (TYPES[draft.type].lines && keep.lines.length) draft.lines = keep.lines;
+        Object.assign(draft, { customer: keep.customer, notes: keep.notes, saveCustomer: keep.saveCustomer });
+        history.replaceState(null, '', '#new/' + draft.type);
+        return renderForm();
+      }
+      if (e.target.id === 'addline') { readForm(); draft.lines.push(blankLine()); redrawLines(); $$('#lines .ln').pop().querySelector('input').focus(); }
+      if (e.target.id === 'addpay') { readForm(); const rest = r2(calc(draft).total - calc(draft).paid - num(draft.withholding)); draft.payments.push(blankPay(TYPES[draft.type].lines && rest > 0 ? rest : '')); redrawPays(); }
+      const rm = e.target.closest('[data-rm]');
+      if (rm) {
+        readForm();
+        const [kind, i] = rm.dataset.rm.split(':');
+        draft[kind].splice(+i, 1);
+        if (kind === 'lines') redrawLines(); else redrawPays();
+      }
+    });
+    refresh();
+  }
+
+  function linesHTML() {
+    const c = calc(draft);
+    return `<div class="ln head" aria-hidden="true"><span>תיאור</span><span>כמות</span><span>מחיר ליח'</span><span>הנחה %</span><span>סה"כ</span><span></span></div>` +
+      draft.lines.map((l, i) => `<div class="ln">
+        <input name="desc" aria-label="תיאור" placeholder="תיאור הפריט או השירות" list="itemlist" value="${esc(l.desc)}">
+        <input name="qty" aria-label="כמות" type="number" step="any" min="0" value="${esc(l.qty)}">
+        <input name="price" aria-label="מחיר ליחידה" type="number" step="any" placeholder="מחיר" value="${esc(l.price)}">
+        <input name="disc" aria-label="הנחה באחוזים" type="number" step="any" min="0" max="100" placeholder="הנחה %" value="${esc(l.disc)}">
+        <output class="n nw">${money(c.lines[i])}</output>
+        <button type="button" class="x" data-rm="lines:${i}" aria-label="מחיקת שורה" ${draft.lines.length < 2 ? 'disabled' : ''}>×</button>
+      </div>`).join('');
+  }
+
+  function paysHTML() {
+    return draft.payments.map((p, i) => {
+      const inp = (n, label, extra = '') => `<label>${label}<input name="${n}" value="${esc(p[n] || '')}" ${extra}></label>`;
+      const extra = {
+        check: inp('bank', 'בנק', 'inputmode="numeric"') + inp('branch', 'סניף', 'inputmode="numeric"') + inp('account', 'חשבון', 'inputmode="numeric"') + inp('checkNo', "מס' צ'ק", 'inputmode="numeric"'),
+        credit: inp('cardType', 'סוג כרטיס', 'placeholder="ויזה, מאסטרקארד…"') + inp('card4', '4 ספרות אחרונות', 'inputmode="numeric" maxlength="4"') + inp('installments', 'מספר תשלומים', 'type="number" min="1"'),
+        transfer: inp('bank', 'בנק') + inp('ref', 'אסמכתא'),
+        app: inp('ref', 'אפליקציה ואסמכתא', 'placeholder="ביט, פייבוקס…"'),
+        other: inp('ref', 'פירוט'),
+        cash: '',
+      }[p.method];
+      return `<div class="py">
+        <label>אמצעי<select name="method">${Object.keys(PAY_METHODS).map(k => `<option value="${k}" ${p.method === k ? 'selected' : ''}>${PAY_METHODS[k]}</option>`).join('')}</select></label>
+        <label>${p.method === 'check' ? 'תאריך פירעון' : 'תאריך'}<input name="date" type="date" value="${esc(p.date)}"></label>
+        <label>סכום (₪) *<input name="amount" type="number" step="0.01" min="0" value="${esc(p.amount)}"></label>
+        ${extra}
+        <button type="button" class="x" data-rm="payments:${i}" aria-label="מחיקת אמצעי תשלום" ${draft.payments.length < 2 ? 'disabled' : ''}>×</button>
+      </div>`;
+    }).join('');
+  }
+
+  function redrawLines() { $('#lines').innerHTML = linesHTML(); refresh(); }
+  function redrawPays() { $('#pays').innerHTML = paysHTML(); refresh(); }
+
+  function readForm() {
+    const v = id => { const el = $('#' + id); return el ? (el.type === 'checkbox' ? el.checked : el.value) : undefined; };
+    const d = draft;
+    d.customer = { name: v('c_name').trim(), taxId: v('c_taxId').trim(), address: v('c_address').trim(), phone: v('c_phone').trim(), email: v('c_email').trim() };
+    d.saveCustomer = v('c_save');
+    d.date = v('f_date') || today();
+    if ($('#f_due')) d.due = v('f_due');
+    if ($('#f_alloc')) d.allocation = v('f_alloc').trim();
+    if ($('#f_disc')) d.discPct = v('f_disc');
+    if ($('#f_vatrate')) d.vatRate = v('f_vatrate');
+    if ($('#f_incl')) d.inclVat = v('f_incl');
+    if ($('#f_exempt')) d.vatExempt = v('f_exempt');
+    if ($('#f_reason')) d.exemptReason = v('f_reason');
+    if ($('#f_wh')) d.withholding = v('f_wh');
+    d.notes = v('f_notes');
+    if ($('#lines')) d.lines = $$('#lines .ln:not(.head)').map(r => ({ desc: $('[name=desc]', r).value, qty: $('[name=qty]', r).value, price: $('[name=price]', r).value, disc: $('[name=disc]', r).value }));
+    if ($('#pays')) d.payments = $$('#pays .py').map(r => {
+      const p = {};
+      $$('input,select', r).forEach(i => { p[i.name] = i.value; });
+      return p;
+    });
+  }
+
+  function onInput() { readForm(); refresh(); }
+
+  function onChange(e) {
+    const el = e.target;
+    if (el.id === 'f_ref') { readForm(); applyRef(draft, el.value); return renderForm(); }
+    if (el.id === 'f_exempt') { readForm(); return renderForm(); }
+    if (el.name === 'method') { readForm(); return redrawPays(); }
+    if (el.id === 'c_name') {
+      const c = DB.customers.find(x => x.name === el.value);
+      if (c) { draft.customer = pickCustomer(c); ['taxId', 'address', 'phone', 'email'].forEach(k => { $('#c_' + k).value = draft.customer[k]; }); refresh(); }
+    }
+    if (el.name === 'desc') {
+      const it = DB.items.find(x => x.name === el.value);
+      const row = el.closest('.ln');
+      if (it && !num($('[name=price]', row).value)) { $('[name=price]', row).value = it.price; readForm(); redrawLines(); }
+    }
+  }
+
+  function check(d) {
+    const t = TYPES[d.type], c = calc(d), errs = [], warns = [];
+    if (!d.customer.name) errs.push('יש להזין את שם הלקוח.');
+    if (t.lines) {
+      const good = d.lines.filter(l => l.desc.trim() && num(l.qty) > 0);
+      if (!good.length) errs.push('יש להזין לפחות שורת פריט אחת עם תיאור וכמות.');
+      if (d.lines.some(l => !l.desc.trim() && num(l.price))) errs.push('יש שורה עם מחיר וללא תיאור.');
+      if (c.total <= 0 && t.fiscal) errs.push('סכום המסמך חייב להיות גדול מאפס.');
+      if (d.vatExempt && !d.exemptReason.trim()) warns.push('מומלץ לציין את סיבת הפטור ממע"מ.');
+    }
+    if (t.pay) {
+      if (!d.payments.length || c.paid <= 0) errs.push('יש להזין לפחות אמצעי תשלום אחד עם סכום.');
+      if (d.payments.some(p => num(p.amount) <= 0)) errs.push('לכל אמצעי תשלום צריך סכום חיובי.');
+      if (d.payments.some(p => p.method === 'check' && !String(p.checkNo || '').trim())) warns.push("חסר מספר צ'ק.");
+      if (t.lines && Math.abs(c.paid + c.withholding - c.total) > 0.009)
+        errs.push(`סכום התשלומים (${money(c.paid + c.withholding)}) צריך להיות שווה לסכום החשבונית (${money(c.total)}).`);
+      if (d.type === 'receipt' && d.refId) {
+        const src = getDoc(d.refId);
+        if (src && c.total > balance(src) + 0.009) warns.push(`הסכום גבוה מהיתרה הפתוחה (${money(balance(src))}) של ${docLabel(src)}.`);
+      }
+    }
+    if (t.invoice && d.type !== 'credit') {
+      const thr = num(DB.settings.allocThreshold);
+      if (thr && c.net > thr && !d.allocation)
+        warns.push(`הסכום לפני מע"מ עולה על ${money(thr)}. אם הלקוח הוא עוסק מורשה שמקזז מע"מ, נדרש מספר הקצאה מרשות המסים.`);
+      if (c.total > 5000 && !d.customer.taxId) warns.push('בחשבונית מס מעל 5,000 ₪ יש לציין את מספר הזהות או מספר העוסק של הלקוח.');
+    }
+    if (d.type === 'credit' && !d.refId) warns.push('מומלץ לקשר את חשבונית הזיכוי לחשבונית המקורית.');
+    const last = DB.docs.filter(x => x.type === d.type).sort((a, b) => b.date.localeCompare(a.date))[0];
+    if (last && d.date < last.date && t.fiscal) warns.push(`תאריך המסמך מוקדם מתאריך ${docLabel(last)} (${fmtDate(last.date)}).`);
+    if (d.date > addDays(today(), 0) && t.fiscal) warns.push('תאריך המסמך עתידי.');
+    return { errs, warns, c };
+  }
+
+  function refresh() {
+    const { errs, warns, c } = check(draft);
+    $$('#lines .ln:not(.head) output').forEach((o, i) => { o.textContent = money(c.lines[i]); });
+    $('#sum').innerHTML = `<span>סה"כ ${TYPES[draft.type].lines && c.rate ? 'כולל מע"מ' : ''}</span><b>${money(c.total)}</b>`;
+    const items = (draft.tried ? errs : []).map(x => `<li class="err">${esc(x)}</li>`).concat(warns.map(x => `<li class="warn">${esc(x)}</li>`)).join('');
+    $('#checks').innerHTML = items ? `<ul class="checks">${items}</ul>` : '';
+    const preview = Object.assign({}, draft, { number: nextNumber(draft.type), totals: c, biz: null, lines: (draft.lines || []).filter(l => l.desc.trim() || num(l.price)) });
+    preview.totals.lines = (draft.lines || []).map((l, i) => c.lines[i]).filter((x, i) => draft.lines[i].desc.trim() || num(draft.lines[i].price));
+    $('#pv').innerHTML = paper(preview, 'טיוטה');
+  }
+
+  function tryIssue() {
+    readForm();
+    const { errs, c } = check(draft);
+    if (errs.length) {
+      draft.tried = true;
+      refresh();
+      toast('יש לתקן את השגיאות לפני ההפקה', 'err');
+      $('#checks').scrollIntoView({ behavior: 'smooth', block: 'center' });
+      return;
+    }
+    const t = TYPES[draft.type];
+    confirmBox('הפקת ' + t.name + ' מס\' ' + nextNumber(draft.type),
+      `ל${esc(draft.customer.name)} על סך <b>${money(c.total)}</b>.<br>${t.fiscal ? 'לאחר ההפקה לא ניתן לערוך או למחוק את המסמך. תיקון נעשה באמצעות חשבונית זיכוי.' : 'לאחר ההפקה לא ניתן לערוך את המסמך, אפשר רק לבטל אותו.'}`,
+      'הפקה', () => {
+        const d = draft;
+        d.lines = (d.lines || []).filter(l => l.desc.trim());
+        if (d.saveCustomer) upsertCustomer(d.customer);
+        delete d.saveCustomer;
+        delete d.tried;
+        if (!t.lines) d.lines = [];
+        const doc = issueDoc(d);
+        draft = null;
+        toast(docLabel(doc) + ' הופקה בהצלחה', 'ok');
+        location.hash = '#doc/' + doc.id;
+      });
+  }
+
+  /* ---------- המסמך עצמו (תצוגה והדפסה) ---------- */
+  function paper(doc, label) {
+    const t = TYPES[doc.type];
+    const b = doc.biz || DB.settings;
+    const c = doc.totals;
+    const patur = b.bizType === 'patur';
+    const ref = doc.refId && getDoc(doc.refId);
+    const cust = doc.customer;
+    const payDetail = p => {
+      const parts = [];
+      if (p.method === 'check') parts.push(p.bank && 'בנק ' + p.bank, p.branch && 'סניף ' + p.branch, p.account && 'חשבון ' + p.account, p.checkNo && "צ'ק " + p.checkNo);
+      if (p.method === 'credit') parts.push(p.cardType, p.card4 && 'מסתיים ב-' + p.card4, num(p.installments) > 1 && p.installments + ' תשלומים');
+      if (p.method === 'transfer') parts.push(p.bank && 'בנק ' + p.bank, p.ref && 'אסמכתא ' + p.ref);
+      if (p.method === 'app' || p.method === 'other') parts.push(p.ref);
+      return parts.filter(Boolean).join(' · ');
+    };
+    return `<article class="paper">
+      <header class="p-head">
+        <div class="p-biz">
+          ${b.logo ? `<img src="${esc(b.logo)}" alt="" class="p-logo">` : ''}
+          <div><h2>${esc(b.bizName) || 'שם העסק'}</h2>
+          <p>${BIZ_TYPES[b.bizType] ? BIZ_TYPES[b.bizType].idLabel : ''} ${esc(b.taxId)}</p>
+          <p>${[b.address, b.phone, b.email, b.website].filter(Boolean).map(esc).join(' · ')}</p></div>
+        </div>
+        <div class="p-title">
+          <span class="p-label">${esc(label)}</span>
+          <h1>${t.name}</h1>
+          <p class="p-no">מס' ${esc(doc.number)}</p>
+          <p>תאריך: ${fmtDate(doc.date)}</p>
+          ${t.due && doc.due ? `<p>${t.due}: ${fmtDate(doc.due)}</p>` : ''}
+        </div>
+      </header>
+      <section class="p-cust">
+        <div><span>${doc.type === 'receipt' ? 'התקבל מאת' : 'לכבוד'}</span>
+          <b>${esc(cust.name) || '—'}</b>
+          ${cust.taxId ? `<p>ת.ז./ח.פ.: ${esc(cust.taxId)}</p>` : ''}
+          ${cust.address ? `<p>${esc(cust.address)}</p>` : ''}
+          ${cust.phone || cust.email ? `<p>${[cust.phone, cust.email].filter(Boolean).map(esc).join(' · ')}</p>` : ''}
+        </div>
+        <div class="p-meta">
+          ${doc.allocation ? `<p>מספר הקצאה: <b>${esc(doc.allocation)}</b></p>` : ''}
+          ${ref ? `<p>${doc.type === 'credit' ? 'זיכוי ל' : doc.type === 'receipt' ? 'תשלום עבור ' : 'על בסיס '}${esc(docLabel(ref))}</p>` : ''}
+        </div>
+      </section>
+      ${t.lines ? `<table class="p-lines">
+        <thead><tr><th>#</th><th>תיאור</th><th class="n">כמות</th><th class="n">מחיר ליח'</th><th class="n">הנחה</th><th class="n">סה"כ</th></tr></thead>
+        <tbody>${(doc.lines || []).map((l, i) => `<tr><td>${i + 1}</td><td>${esc(l.desc)}</td><td class="n">${esc(num(l.qty))}</td><td class="n nw">${money(num(l.price))}</td><td class="n">${num(l.disc) ? esc(num(l.disc)) + '%' : ''}</td><td class="n nw">${money(c.lines[i])}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">אין פריטים</td></tr>'}</tbody>
+      </table>
+      <div class="p-tot">
+        ${c.discount ? `<p><span>סה"כ לפני הנחה</span><span>${money(c.gross)}</span></p><p><span>הנחה ${esc(num(doc.discPct))}%</span><span>−${money(c.discount)}</span></p>` : ''}
+        ${patur ? '' : `<p><span>סה"כ לפני מע"מ</span><span>${money(c.net)}</span></p>
+        <p><span>${c.rate ? 'מע"מ ' + esc(c.rate) + '%' : 'מע"מ'}</span><span>${c.rate ? money(c.vat) : 'פטור'}</span></p>`}
+        <p class="grand"><span>${doc.type === 'credit' ? 'סה"כ לזיכוי' : t.pay ? 'סה"כ' : 'סה"כ לתשלום'}</span><span>${money(c.total)}</span></p>
+        ${doc.vatExempt && doc.exemptReason && !patur ? `<p class="small">פטור ממע"מ: ${esc(doc.exemptReason)}</p>` : ''}
+      </div>` : ''}
+      ${t.pay ? `<h3 class="p-sub">פרטי התקבול</h3><table class="p-lines">
+        <thead><tr><th>אמצעי תשלום</th><th>פרטים</th><th>תאריך</th><th class="n">סכום</th></tr></thead>
+        <tbody>${(doc.payments || []).map(p => `<tr><td>${PAY_METHODS[p.method] || ''}</td><td>${esc(payDetail(p))}</td><td class="nw">${fmtDate(p.date)}</td><td class="n nw">${money(num(p.amount))}</td></tr>`).join('')}</tbody>
+      </table>
+      <div class="p-tot">
+        ${c.withholding ? `<p><span>ניכוי מס במקור</span><span>${money(c.withholding)}</span></p>` : ''}
+        <p class="grand"><span>סה"כ התקבל</span><span>${money(c.paid + c.withholding)}</span></p>
+      </div>` : ''}
+      ${doc.notes ? `<div class="p-notes"><h3>הערות</h3><p>${esc(doc.notes).replace(/\n/g, '<br>')}</p></div>` : ''}
+      ${b.bank && (t.billable || doc.type === 'quote') ? `<div class="p-notes"><h3>פרטים לתשלום</h3><p>${esc(b.bank).replace(/\n/g, '<br>')}</p></div>` : ''}
+      <footer class="p-foot">
+        ${doc.type === 'proforma' ? '<p class="p-warn">מסמך זה אינו חשבונית מס</p>' : ''}
+        ${doc.type === 'quote' ? '<p class="p-warn">הצעת מחיר זו אינה מהווה חשבונית</p>' : ''}
+        ${b.footer ? `<p>${esc(b.footer)}</p>` : ''}
+        <p>מסמך ממוחשב · ${esc(b.bizName)}${doc.createdAt ? ' · הופק ' + new Date(doc.createdAt).toLocaleString('he-IL') : ''}</p>
+      </footer>
+    </article>`;
+  }
+
+  const nextLabel = d => (d.printCount ? 'העתק נאמן למקור' : 'מקור');
+
+  function docView(id) {
+    const d = getDoc(id);
+    if (!d) { view.innerHTML = `<section class="band">${empty('המסמך לא נמצא.', '<a class="btn primary" href="#docs">לרשימת המסמכים</a>')}</section>`; return; }
+    const t = TYPES[d.type], st = status(d), bal = balance(d);
+    const kids = DB.docs.filter(x => x.refId === d.id);
+    const ref = d.refId && getDoc(d.refId);
+    const act = (type, label) => allowedTypes().includes(type) ? `<a class="btn ghost" href="#new/${type}/${d.id}">${label}</a>` : '';
+    const live = st !== 'cancelled';
+    let actions = '';
+    if (live) {
+      if (d.type === 'quote' && st !== 'converted') actions = act('tax', 'המרה לחשבונית מס') + act('taxreceipt', 'המרה לחשבונית מס/קבלה') + act('proforma', 'המרה לחשבונית עסקה') + act('delivery', 'הפקת תעודת משלוח');
+      if (d.type === 'delivery') actions = act('tax', 'הפקת חשבונית מס') + act('taxreceipt', 'הפקת חשבונית מס/קבלה') + act('proforma', 'הפקת חשבונית עסקה');
+      if (d.type === 'proforma' && st !== 'converted') actions = (bal > 0 ? act('taxreceipt', 'קיבלתי תשלום: חשבונית מס/קבלה') + act('tax', 'הפקת חשבונית מס') + act('receipt', 'הפקת קבלה') : '');
+      if (d.type === 'tax') actions = (bal > 0 ? act('receipt', 'הפקת קבלה על תשלום') : '') + (st !== 'credited' ? act('credit', 'הפקת חשבונית זיכוי') : '');
+      if (d.type === 'taxreceipt' && st !== 'credited') actions = act('credit', 'הפקת חשבונית זיכוי');
+    }
+    const canCancel = !t.fiscal && live && !kids.some(k => k.status !== 'cancelled');
+    const mail = d.customer.email
+      ? `mailto:${encodeURIComponent(d.customer.email)}?subject=${encodeURIComponent(docLabel(d) + ' מ' + d.biz.bizName)}&body=${encodeURIComponent('שלום ' + d.customer.name + ',\n\nמצורפת ' + docLabel(d) + ' מתאריך ' + fmtDate(d.date) + ' על סך ' + money(d.totals.total) + '.\n\nבברכה,\n' + d.biz.bizName)}`
+      : '';
+
+    view.innerHTML = `
+      <section class="docview">
+        <div class="side no-print">
+          <a href="#docs" class="back">→ לכל המסמכים</a>
+          <h1>${t.name} ${d.number}</h1>
+          <p>${badge(st)} ${bal > 0 ? `<span class="muted">יתרה לתשלום: <b>${money(bal)}</b></span>` : ''}</p>
+          <div class="stack-btns">
+            <button class="btn primary" id="print">הדפסה / שמירה כ-PDF (${nextLabel(d)})</button>
+            ${d.printCount ? '' : '<button class="btn ghost" id="printcopy">הדפסת העתק בלבד</button>'}
+            ${actions}
+            <a class="btn ghost" href="#new/${d.type}/${d.id}" id="dup">שכפול למסמך חדש</a>
+            ${mail ? `<a class="btn ghost" href="${mail}">שליחה בדוא"ל</a>` : ''}
+            ${canCancel ? '<button class="btn danger-ghost" id="cancel">ביטול המסמך</button>' : ''}
+          </div>
+          <dl class="facts">
+            <dt>לקוח</dt><dd>${esc(d.customer.name)}</dd>
+            <dt>סכום</dt><dd>${money(d.totals.total)}</dd>
+            ${t.lines && d.totals.vat ? `<dt>מע"מ</dt><dd>${money(d.totals.vat)}</dd>` : ''}
+            <dt>הודפס</dt><dd>${d.printCount ? d.printCount + ' פעמים' : 'טרם הודפס'}</dd>
+            <dt>הופק</dt><dd>${new Date(d.createdAt).toLocaleString('he-IL')}</dd>
+            ${ref ? `<dt>מסמך מקור</dt><dd><a href="#doc/${ref.id}">${esc(docLabel(ref))}</a></dd>` : ''}
+            ${kids.length ? `<dt>מסמכים קשורים</dt><dd>${kids.map(k => `<a href="#doc/${k.id}">${esc(docLabel(k))}</a>`).join('<br>')}</dd>` : ''}
+          </dl>
+          ${t.fiscal ? '<p class="muted small">מסמך חשבונאי שהופק אינו ניתן לעריכה או למחיקה. לתיקון יש להפיק חשבונית זיכוי.</p>' : ''}
+        </div>
+        <div class="sheet" id="sheet">${paper(d, nextLabel(d))}</div>
+      </section>`;
+
+    const doPrint = (copyOnly) => {
+      const label = copyOnly ? 'העתק' : nextLabel(d);
+      $('#sheet').innerHTML = paper(d, label);
+      const old = document.title;
+      document.title = TYPES[d.type].name + ' ' + d.number + ' - ' + d.customer.name;
+      try { window.print(); } catch (e) { toast('הדפסה אינה זמינה בדפדפן זה', 'err'); }
+      document.title = old;
+      if (!copyOnly) { d.printCount = (d.printCount || 0) + 1; save(); }
+      docView(id);
+    };
+    $('#print').onclick = () => doPrint(false);
+    if ($('#printcopy')) $('#printcopy').onclick = () => doPrint(true);
+    if ($('#dup')) $('#dup').onclick = e => {
+      e.preventDefault();
+      draft = newDraft(d.type);
+      Object.assign(draft, { customer: Object.assign({}, d.customer), lines: JSON.parse(JSON.stringify(d.lines || [])), discPct: d.discPct, inclVat: d.inclVat, vatExempt: d.vatExempt, exemptReason: d.exemptReason, notes: d.notes });
+      if (TYPES[d.type].pay) draft.payments = JSON.parse(JSON.stringify(d.payments)).map(p => Object.assign(p, { date: today() }));
+      history.pushState(null, '', '#new/' + d.type);
+      $$('.nav a').forEach(x => x.classList.toggle('on', x.dataset.nav === 'docs'));
+      renderForm();
+    };
+    if ($('#cancel')) $('#cancel').onclick = () => confirmBox('ביטול ' + docLabel(d), 'המסמך יסומן כמבוטל ויישאר ברשימה לצורך תיעוד. לא ניתן לבטל את הפעולה.', 'ביטול המסמך', () => {
+      d.status = 'cancelled'; save(); toast('המסמך בוטל'); docView(id);
+    }, true);
+  }
+
+  /* ---------- לקוחות ---------- */
+  function custStats(c) {
+    const docs = DB.docs.filter(d => d.customer.name === c.name && (d.customer.taxId || '') === (c.taxId || ''));
+    return { docs, open: docs.reduce((s, d) => s + Math.max(0, balance(d)), 0) };
+  }
+
+  function customers() {
+    view.innerHTML = `<section class="band">
+      <div class="row-head"><h1>לקוחות</h1><button class="btn primary" id="addc">לקוח חדש</button></div>
+      <label class="search">חיפוש<input id="cq" type="search" placeholder="שם, מספר עוסק, טלפון"></label>
+      <div id="cl"></div></section>`;
+    const draw = () => {
+      const q = $('#cq').value.trim().toLowerCase();
+      const list = DB.customers.filter(c => !q || [c.name, c.taxId, c.phone, c.email].join(' ').toLowerCase().includes(q)).sort((a, b) => a.name.localeCompare(b.name, 'he'));
+      $('#cl').innerHTML = list.length ? `<div class="scroll"><table class="list stack"><thead><tr><th>שם</th><th>ת.ז./ח.פ.</th><th>טלפון</th><th>דוא"ל</th><th class="n">מסמכים</th><th class="n">יתרה פתוחה</th></tr></thead>
+        <tbody>${list.map(c => { const s = custStats(c); return `<tr class="link" data-href="#customer/${c.id}"><td><a href="#customer/${c.id}">${esc(c.name)}</a></td><td>${esc(c.taxId)}</td><td class="nw">${esc(c.phone)}</td><td>${esc(c.email)}</td><td class="n">${s.docs.length}</td><td class="n nw">${s.open ? money(s.open) : ''}</td></tr>`; }).join('')}</tbody></table></div>`
+        : empty(DB.customers.length ? 'לא נמצאו לקוחות.' : 'אין עדיין לקוחות. לקוחות נשמרים אוטומטית בעת הפקת מסמך, או שאפשר להוסיף ידנית.');
+    };
+    $('#cq').addEventListener('input', draw);
+    $('#addc').onclick = () => editCustomer(null);
+    draw();
+  }
+
+  function editCustomer(c) {
+    const v = c || { name: '', taxId: '', address: '', phone: '', email: '', notes: '' };
+    const used = c && custStats(c).docs.length;
+    modal(`<h2>${c ? 'עריכת לקוח' : 'לקוח חדש'}</h2>
+      <form id="cf" class="grid2" novalidate>
+        <label>שם *<input name="name" value="${esc(v.name)}" ${used ? 'readonly' : ''} required></label>
+        <label>ת.ז. / ח.פ. / עוסק<input name="taxId" value="${esc(v.taxId)}" ${used ? 'readonly' : ''} inputmode="numeric"></label>
+        <label>כתובת<input name="address" value="${esc(v.address)}"></label>
+        <label>טלפון<input name="phone" type="tel" value="${esc(v.phone)}"></label>
+        <label>דוא"ל<input name="email" type="email" value="${esc(v.email)}"></label>
+        <label class="full">הערות<textarea name="notes" rows="2">${esc(v.notes || '')}</textarea></label>
+        ${used ? '<p class="muted small full">שם ומספר הלקוח נעולים כי כבר הופקו לו מסמכים.</p>' : ''}
+        <div class="actions full"><button class="btn primary">שמירה</button>${c && !used ? '<button type="button" class="btn danger-ghost" id="delc">מחיקה</button>' : ''}<button type="button" class="btn ghost" data-close>ביטול</button></div>
+      </form>`, body => {
+      $('#cf', body).onsubmit = e => {
+        e.preventDefault();
+        const data = Object.fromEntries(new FormData(e.target).entries());
+        if (!data.name.trim()) return toast('יש להזין שם', 'err');
+        if (c) { Object.assign(c, data); save(); } else upsertCustomer(data);
+        closeModal(); toast('הלקוח נשמר', 'ok'); route();
+      };
+      if ($('#delc', body)) $('#delc', body).onclick = () => {
+        DB.customers = DB.customers.filter(x => x.id !== c.id); save(); closeModal(); toast('הלקוח נמחק'); location.hash = '#customers';
+      };
+    });
+  }
+
+  function customerView(id) {
+    const c = DB.customers.find(x => x.id === id);
+    if (!c) { location.hash = '#customers'; return; }
+    const s = custStats(c);
+    const total = s.docs.filter(d => TYPES[d.type].invoice && d.status !== 'cancelled').reduce((t, d) => t + (TYPES[d.type].negative ? -1 : 1) * d.totals.total, 0);
+    view.innerHTML = `<section class="band">
+      <a href="#customers" class="back">→ לכל הלקוחות</a>
+      <div class="row-head"><h1>${esc(c.name)}</h1><div class="btns"><button class="btn ghost" id="edc">עריכה</button><a class="btn primary" href="#new/${allowedTypes()[0]}/c:${c.id}">מסמך חדש ללקוח</a></div></div>
+      <p class="muted">${[c.taxId && 'ת.ז./ח.פ. ' + c.taxId, c.address, c.phone, c.email].filter(Boolean).map(esc).join(' · ')}</p>
+      ${c.notes ? `<p>${esc(c.notes)}</p>` : ''}
+      <div class="kpis inline"><div><span>מחזור חשבוניות</span><b>${money(total)}</b></div><div><span>יתרה פתוחה</span><b>${money(s.open)}</b></div><div><span>מסמכים</span><b>${s.docs.length}</b></div></div>
+      ${s.docs.length ? docTable(s.docs.slice().sort((a, b) => b.date.localeCompare(a.date))) : empty('לא הופקו מסמכים ללקוח זה.')}
+    </section>`;
+    $('#edc').onclick = () => editCustomer(c);
+  }
+
+  /* ---------- פריטים ---------- */
+  function items() {
+    view.innerHTML = `<section class="band">
+      <div class="row-head"><h1>פריטים ושירותים</h1><button class="btn primary" id="addi">פריט חדש</button></div>
+      <p class="muted">פריטים שמורים מופיעים כהשלמה אוטומטית בשורות המסמך וממלאים את המחיר.</p>
+      ${DB.items.length ? `<div class="scroll"><table class="list stack"><thead><tr><th>שם</th><th>תיאור</th><th class="n">מחיר</th><th></th></tr></thead>
+      <tbody>${DB.items.map(i => `<tr><td>${esc(i.name)}</td><td>${esc(i.note)}</td><td class="n nw">${money(i.price)}</td><td class="n"><button class="btn ghost sm" data-ei="${i.id}">עריכה</button></td></tr>`).join('')}</tbody></table></div>`
+      : empty('אין עדיין פריטים שמורים.')}
+    </section>`;
+    $('#addi').onclick = () => editItem(null);
+    $$('[data-ei]').forEach(b => { b.onclick = () => editItem(DB.items.find(i => i.id === b.dataset.ei)); });
+  }
+
+  function editItem(it) {
+    const v = it || { name: '', price: '', note: '' };
+    modal(`<h2>${it ? 'עריכת פריט' : 'פריט חדש'}</h2>
+      <form id="if" class="grid2" novalidate>
+        <label class="full">שם הפריט *<input name="name" value="${esc(v.name)}"></label>
+        <label>מחיר ליחידה (₪)<input name="price" type="number" step="any" value="${esc(v.price)}"></label>
+        <label>תיאור פנימי<input name="note" value="${esc(v.note)}"></label>
+        <div class="actions full"><button class="btn primary">שמירה</button>${it ? '<button type="button" class="btn danger-ghost" id="deli">מחיקה</button>' : ''}<button type="button" class="btn ghost" data-close>ביטול</button></div>
+      </form>`, body => {
+      $('#if', body).onsubmit = e => {
+        e.preventDefault();
+        const data = Object.fromEntries(new FormData(e.target).entries());
+        if (!data.name.trim()) return toast('יש להזין שם', 'err');
+        data.price = num(data.price);
+        if (it) Object.assign(it, data); else DB.items.push(Object.assign({ id: uid() }, data));
+        save(); closeModal(); toast('הפריט נשמר', 'ok'); items();
+      };
+      if ($('#deli', body)) $('#deli', body).onclick = () => { DB.items = DB.items.filter(x => x.id !== it.id); save(); closeModal(); items(); };
+    });
+  }
+
+  /* ---------- דוחות ---------- */
+  const rep = { from: '', to: '' };
+  function periods() {
+    const n = new Date(), y = n.getFullYear(), m = n.getMonth();
+    const range = (a, b) => [toISO(a), toISO(b)];
+    const bi = Math.floor(m / 2) * 2;
+    return {
+      'החודש': range(new Date(y, m, 1), new Date(y, m + 1, 0)),
+      'החודש הקודם': range(new Date(y, m - 1, 1), new Date(y, m, 0)),
+      'תקופת מע"מ נוכחית': range(new Date(y, bi, 1), new Date(y, bi + 2, 0)),
+      'תקופת מע"מ קודמת': range(new Date(y, bi - 2, 1), new Date(y, bi, 0)),
+      'השנה': range(new Date(y, 0, 1), new Date(y, 11, 31)),
+      'השנה הקודמת': range(new Date(y - 1, 0, 1), new Date(y - 1, 11, 31)),
+    };
+  }
+
+  function reports() {
+    const P = periods();
+    if (!rep.from) [rep.from, rep.to] = P['תקופת מע"מ נוכחית'];
+    const list = DB.docs.filter(d => d.date >= rep.from && d.date <= rep.to && d.status !== 'cancelled');
+    const inv = list.filter(d => TYPES[d.type].invoice);
+    const sg = d => (TYPES[d.type].negative ? -1 : 1);
+    const taxable = inv.filter(d => d.totals.rate > 0).reduce((s, d) => s + sg(d) * d.totals.net, 0);
+    const exempt = inv.filter(d => !d.totals.rate).reduce((s, d) => s + sg(d) * d.totals.net, 0);
+    const vat = inv.reduce((s, d) => s + sg(d) * d.totals.vat, 0);
+    const pays = {};
+    let wh = 0;
+    list.filter(d => TYPES[d.type].pay).forEach(d => {
+      d.payments.forEach(p => { pays[p.method] = (pays[p.method] || 0) + num(p.amount); });
+      wh += d.totals.withholding;
+    });
+    const received = Object.values(pays).reduce((a, b) => a + b, 0) + wh;
+    const byType = TYPE_ORDER.map(t => { const ds = list.filter(d => d.type === t); return { t, n: ds.length, sum: ds.reduce((s, d) => s + d.totals.total, 0) }; }).filter(x => x.n);
+    const openInv = DB.docs.filter(d => d.type === 'tax' && balance(d) > 0.009).sort((a, b) => a.date.localeCompare(b.date));
+    const age = d => Math.floor((Date.now() - new Date(d.due || d.date).getTime()) / 864e5);
+    const yearRecv = DB.docs.filter(d => d.type === 'receipt' && d.status !== 'cancelled' && d.date.startsWith(String(new Date().getFullYear()))).reduce((s, d) => s + d.totals.total, 0);
+
+    view.innerHTML = `<section class="band">
+      <div class="row-head"><h1>דוחות</h1><button class="btn ghost" id="repexp">ייצוא מסמכי התקופה (CSV)</button></div>
+      <div class="filters">
+        <label>תקופה<select id="rp"><option value="">מותאם אישית</option>${Object.keys(P).map(k => `<option ${P[k][0] === rep.from && P[k][1] === rep.to ? 'selected' : ''}>${k}</option>`).join('')}</select></label>
+        <label>מתאריך<input type="date" id="rf" value="${rep.from}"></label>
+        <label>עד תאריך<input type="date" id="rt" value="${rep.to}"></label>
+      </div>
+      <div class="kpis">
+        ${isPatur() ? `<div><span>תקבולים בתקופה</span><b>${money(received)}</b></div><div><span>תקבולים מתחילת השנה</span><b>${money(yearRecv)}</b></div>` : `
+        <div><span>עסקאות חייבות (לפני מע"מ)</span><b>${money(taxable)}</b></div>
+        <div><span>עסקאות פטורות / אפס</span><b>${money(exempt)}</b></div>
+        <div><span>מע"מ עסקאות לדיווח</span><b>${money(vat)}</b></div>`}
+        <div><span>סה"כ נגבה</span><b>${money(received)}</b></div>
+      </div>
+      <div class="cols">
+        <div><h2>לפי סוג מסמך</h2>${byType.length ? `<table class="list"><thead><tr><th>סוג</th><th class="n">כמות</th><th class="n">סכום</th></tr></thead><tbody>${byType.map(x => `<tr><td>${TYPES[x.t].name}</td><td class="n">${x.n}</td><td class="n nw">${money(x.sum)}</td></tr>`).join('')}</tbody></table>` : empty('אין מסמכים בתקופה.')}</div>
+        <div><h2>תקבולים לפי אמצעי תשלום</h2>${received ? `<div class="meters">${Object.keys(pays).map(k => `<div class="meter"><span>${PAY_METHODS[k]}</span><i><b style="width:${pays[k] / received * 100}%"></b></i><span class="nw">${money(pays[k])}</span></div>`).join('')}${wh ? `<div class="meter"><span>ניכוי במקור</span><i><b style="width:${wh / received * 100}%"></b></i><span class="nw">${money(wh)}</span></div>` : ''}</div>` : empty('אין תקבולים בתקופה.')}</div>
+      </div>
+      <h2>חשבוניות פתוחות לגבייה</h2>
+      ${openInv.length ? `<div class="scroll"><table class="list stack"><thead><tr><th>חשבונית</th><th>לקוח</th><th>תאריך</th><th>לתשלום עד</th><th class="n">יתרה</th><th class="n">ימי פיגור</th></tr></thead>
+      <tbody>${openInv.map(d => `<tr class="link" data-href="#doc/${d.id}"><td><a href="#doc/${d.id}">${d.number}</a></td><td>${esc(d.customer.name)}</td><td class="nw">${fmtDate(d.date)}</td><td class="nw">${fmtDate(d.due)}</td><td class="n nw">${money(balance(d))}</td><td class="n ${age(d) > 0 ? 'late' : ''}">${age(d) > 0 ? age(d) : ''}</td></tr>`).join('')}</tbody></table></div>` : empty('אין חשבוניות פתוחות.')}
+      <p class="muted small">הדוח מסכם את המסמכים שהופקו במערכת ואינו מחליף דיווח של רואה חשבון. מסמכים מבוטלים אינם נכללים.</p>
+    </section>`;
+    $('#rp').onchange = e => { if (P[e.target.value]) { [rep.from, rep.to] = P[e.target.value]; reports(); } };
+    $('#rf').onchange = e => { rep.from = e.target.value; reports(); };
+    $('#rt').onchange = e => { rep.to = e.target.value; reports(); };
+    $('#repexp').onclick = () => list.length ? download('report-' + rep.from + '-' + rep.to + '.csv', csv(docRows(list)), 'text/csv;charset=utf-8') : toast('אין מסמכים בתקופה', 'err');
+  }
+
+  /* ---------- הגדרות ---------- */
+  function settings() {
+    const s = DB.settings;
+    const f = (k, label, type = 'text', extra = '') => `<label>${label}<input name="${k}" type="${type}" value="${esc(s[k])}" ${extra}></label>`;
+    view.innerHTML = `<section class="band narrow">
+      <h1>הגדרות העסק</h1>
+      <form id="sf" novalidate>
+        <fieldset><legend>פרטי העסק (יופיעו בכל מסמך)</legend>
+          <div class="grid2">
+            ${f('bizName', 'שם העסק *')}
+            <label>סוג העסק<select name="bizType">${Object.keys(BIZ_TYPES).map(k => `<option value="${k}" ${s.bizType === k ? 'selected' : ''}>${BIZ_TYPES[k].name}</option>`).join('')}</select></label>
+            ${f('taxId', 'מספר עוסק / ח.פ. *', 'text', 'inputmode="numeric"')}
+            ${f('address', 'כתובת')}
+            ${f('phone', 'טלפון', 'tel')}
+            ${f('email', 'דוא"ל', 'email')}
+            ${f('website', 'אתר')}
+            <label>לוגו<input type="file" id="logo" accept="image/png,image/jpeg,image/webp,image/svg+xml"></label>
+            <div class="logo-prev">${s.logo ? `<img src="${esc(s.logo)}" alt="לוגו"> <button type="button" class="btn ghost sm" id="rmlogo">הסרת הלוגו</button>` : '<span class="muted small">לא הועלה לוגו</span>'}</div>
+          </div>
+        </fieldset>
+        <fieldset><legend>מסים וברירות מחדל</legend>
+          <div class="grid2">
+            ${f('vatRate', 'שיעור מע"מ (%)', 'number', 'step="any" min="0"')}
+            ${f('allocThreshold', 'סף לדרישת מספר הקצאה (₪ לפני מע"מ)', 'number', 'min="0"')}
+            ${f('payDays', 'ימי אשראי ברירת מחדל', 'number', 'min="0"')}
+            <label class="full">פרטי חשבון בנק לתשלום<textarea name="bank" rows="2" placeholder="בנק, סניף, מספר חשבון, שם המוטב">${esc(s.bank)}</textarea></label>
+            <label class="full">הערות ברירת מחדל למסמך<textarea name="defaultNotes" rows="2">${esc(s.defaultNotes)}</textarea></label>
+            <label class="full">שורת תחתית במסמך<input name="footer" value="${esc(s.footer)}" placeholder="למשל: תודה שבחרתם בנו"></label>
+          </div>
+          <p class="muted small">שיעור המע"מ בישראל מינואר 2025: 18%. סף מספר ההקצאה משתנה לפי הוראות רשות המסים. כדאי לוודא את הערך העדכני.</p>
+        </fieldset>
+        <fieldset><legend>מספור מסמכים</legend>
+          <p class="muted small">אפשר לקבוע מספר התחלתי לכל סוג מסמך רק לפני שהופק ממנו המסמך הראשון. אחר כך המספור רץ ורציף.</p>
+          <div class="grid3">${TYPE_ORDER.map(t => `<label>${TYPES[t].name}<input type="number" min="1" name="cnt_${t}" value="${s.counters[t]}" ${typeUsed(t) ? 'readonly title="כבר הופקו מסמכים מסוג זה"' : ''}></label>`).join('')}</div>
+        </fieldset>
+        <div class="actions"><button class="btn primary lg">שמירת ההגדרות</button></div>
+      </form>
+      <fieldset><legend>גיבוי ושחזור</legend>
+        <p class="muted small">כל הנתונים נשמרים בדפדפן במחשב זה בלבד. מומלץ להוריד גיבוי באופן קבוע ולשמור אותו במקום בטוח.</p>
+        <div class="btns"><button class="btn ghost" id="bk">הורדת גיבוי (JSON)</button>
+        <label class="btn ghost file">שחזור מגיבוי<input type="file" id="rs" accept="application/json,.json" hidden></label>
+        <button class="btn danger-ghost" id="wipe">מחיקת כל הנתונים</button></div>
+      </fieldset>
+    </section>`;
+
+    const form = $('#sf');
+    form.onsubmit = e => {
+      e.preventDefault();
+      const data = Object.fromEntries(new FormData(form).entries());
+      if (data.bizType === 'patur' && DB.settings.bizType !== 'patur' && DB.docs.some(d => TYPES[d.type].invoice)) {
+        toast('שימו לב: עוסק פטור אינו רשאי להפיק חשבוניות מס', 'err');
+      }
+      Object.keys(data).forEach(k => {
+        if (k.startsWith('cnt_')) {
+          const t = k.slice(4);
+          if (!typeUsed(t)) s.counters[t] = Math.max(1, parseInt(data[k], 10) || 1);
+        } else s[k] = ['vatRate', 'allocThreshold', 'payDays'].includes(k) ? num(data[k]) : data[k].trim();
+      });
+      if (!s.bizName || !s.taxId) toast('שם העסק ומספר העוסק הם שדות חובה', 'err');
+      else if (save()) toast('ההגדרות נשמרו', 'ok');
+      else toast('השמירה נכשלה: ייתכן שהאחסון מלא', 'err');
+    };
+    $('#logo').onchange = e => {
+      const file = e.target.files[0];
+      if (!file) return;
+      const img = new Image();
+      const reader = new FileReader();
+      reader.onload = () => {
+        img.onload = () => {
+          const scale = Math.min(1, 360 / Math.max(img.width, img.height));
+          const cv = document.createElement('canvas');
+          cv.width = Math.round(img.width * scale); cv.height = Math.round(img.height * scale);
+          cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+          s.logo = cv.toDataURL('image/png');
+          save(); settings(); toast('הלוגו עודכן', 'ok');
+        };
+        img.src = reader.result;
+      };
+      reader.readAsDataURL(file);
+    };
+    if ($('#rmlogo')) $('#rmlogo').onclick = () => { s.logo = ''; save(); settings(); };
+    $('#bk').onclick = () => download('invoices-backup-' + today() + '.json', JSON.stringify(DB, null, 1), 'application/json');
+    $('#rs').onchange = e => {
+      const file = e.target.files[0];
+      if (!file) return;
+      const r = new FileReader();
+      r.onload = () => {
+        try {
+          const data = JSON.parse(r.result);
+          if (!data || !data.settings || !Array.isArray(data.docs)) throw new Error('bad');
+          confirmBox('שחזור מגיבוי', `הגיבוי מכיל ${data.docs.length} מסמכים ו-${(data.customers || []).length} לקוחות. הנתונים הקיימים יוחלפו.`, 'שחזור', () => {
+            localStorage.setItem(DB_KEY, JSON.stringify(data));
+            DB = load(); toast('הנתונים שוחזרו', 'ok'); settings();
+          }, true);
+        } catch (err) { toast('הקובץ אינו גיבוי תקין', 'err'); }
+      };
+      r.readAsText(file);
+    };
+    $('#wipe').onclick = () => modal(`<h2>מחיקת כל הנתונים</h2><p>כל המסמכים, הלקוחות וההגדרות יימחקו מהדפדפן. חובה לשמור מסמכים חשבונאיים 7 שנים, לכן הורידו גיבוי לפני כן.</p>
+      <label>להמשך הקלידו: מחיקה<input id="wc"></label>
+      <div class="actions"><button class="btn danger" id="wok">מחיקה</button><button class="btn ghost" data-close>ביטול</button></div>`, body => {
+      $('#wok', body).onclick = () => {
+        if ($('#wc', body).value.trim() !== 'מחיקה') return toast('יש להקליד "מחיקה"', 'err');
+        DB = defaultDB(); save(); closeModal(); toast('כל הנתונים נמחקו'); location.hash = '#dashboard';
+      };
+    });
+  }
+
+  /* ---------- התחלה ---------- */
+  if (!(() => { try { localStorage.setItem('pay.t', '1'); localStorage.removeItem('pay.t'); return true; } catch (e) { return false; } })()) {
+    $('#storage-warn').hidden = false;
+  }
+  route();
+}

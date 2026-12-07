@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>מערכת חשבוניות</title>
+<meta name="description" content="הפקת חשבוניות מס, קבלות, חשבוניות עסקה, זיכויים והצעות מחיר">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Heebo:wght@400;500;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/style.css">
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+<header class="top no-print">
+  <a class="brand" href="#dashboard"><span class="mark" aria-hidden="true">₪</span>חשבוניות</a>
+  <nav class="nav" aria-label="ניווט ראשי">
+    <a href="#dashboard" data-nav="dashboard">ראשי</a>
+    <a href="#docs" data-nav="docs">מסמכים</a>
+    <a href="#customers" data-nav="customers">לקוחות</a>
+    <a href="#items" data-nav="items">פריטים</a>
+    <a href="#reports" data-nav="reports">דוחות</a>
+    <a href="#settings" data-nav="settings">הגדרות</a>
+  </nav>
+</header>
+<div id="storage-warn" class="storage-warn no-print" hidden>הדפדפן חוסם אחסון מקומי. הנתונים לא יישמרו אחרי סגירת הדף.</div>
+<main id="view"></main>
+<div id="modal" class="modal no-print" hidden><div class="modal-card" role="dialog" aria-modal="true" id="modal-body"></div></div>
+<div id="toast" role="status" aria-live="polite" class="no-print"></div>
+<script src="js/store.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
