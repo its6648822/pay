@@ -3,10 +3,20 @@
 declare(strict_types=1);
 require_once __DIR__ . '/vendor/autoload.php';
 
+/* TCPDF מוסיף כברירת מחדל קישור נסתר לאתר הספרייה בתחתית הדף. במסמך חשבונאי הוא מיותר */
+class PayPDF extends TCPDF {
+    public function __construct(...$args) {
+        parent::__construct(...$args);
+        $this->tcpdflink = false;
+    }
+}
+
 const PAY_LABELS = ['cash' => 'מזומן', 'check' => "צ'ק", 'credit' => 'כרטיס אשראי', 'transfer' => 'העברה בנקאית', 'app' => 'אפליקציית תשלום', 'other' => 'אחר'];
 const BIZ_ID_LABELS = ['morshe' => 'עוסק מורשה', 'company' => 'ח.פ.', 'patur' => 'עוסק פטור'];
 
 function h($s): string { return htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8'); }
+/* טקסט משמאל לימין (דוא"ל, אתר) בתוך שורה עברית */
+function ltr(string $s): string { return "\u{202A}" . $s . "\u{202C}"; }
 
 function pdf_html(array $doc, string $label): string {
     $t = TYPES[$doc['type']];
@@ -31,7 +41,7 @@ function pdf_html(array $doc, string $label): string {
     $html .= '<table cellpadding="2"><tr>
         <td width="60%">' . $logo . '<br><span class="big">' . h($b['bizName']) . '</span><br>'
         . h(BIZ_ID_LABELS[$b['bizType']] ?? '') . ' ' . h($b['taxId']) . '<br>'
-        . h(implode(' · ', array_filter([$b['address'], $b['phone'], $b['email'], $b['website'] ?? '']))) . '</td>
+        . implode(' · ', array_map(fn($x) => preg_match('/[@.\/:]/u', $x) && !preg_match('/\p{Hebrew}/u', $x) ? ltr(h($x)) : h($x), array_filter([$b['address'], $b['phone'], $b['email'], $b['website'] ?? '']))) . '</td>
         <td width="40%" align="left"><span class="lbl"> ' . h($label) . ' </span><br><span class="big">' . h($t['name']) . '</span><br>
         <b>מס\' ' . (int)$doc['number'] . '</b><br>תאריך: ' . fmt_date($doc['date'])
         . ($due && !empty($doc['due']) ? '<br>' . $due . ': ' . fmt_date($doc['due']) : '') . '</td></tr></table>';
@@ -91,7 +101,7 @@ function pdf_totals(array $rows): string {
 }
 
 function pdf_build(array $doc, string $label, string $hash): string {
-    $pdf = new TCPDF('P', 'mm', 'A4', true, 'UTF-8', false);
+    $pdf = new PayPDF('P', 'mm', 'A4', true, 'UTF-8', false);
     $b = $doc['biz'];
     $title = TYPES[$doc['type']]['name'] . ' ' . $doc['number'];
     $pdf->SetCreator('Pay Invoices');
@@ -107,24 +117,47 @@ function pdf_build(array $doc, string $label, string $hash): string {
     $pdf->setRTL(true);
     $pdf->setLanguageArray(['a_meta_charset' => 'UTF-8', 'a_meta_dir' => 'rtl', 'a_meta_language' => 'he', 'w_page' => 'עמוד']);
     $pdf->SetFont('dejavusans', '', 10);
-    pdf_sign($pdf);
+    $sig = pdf_sign($pdf);
     $pdf->AddPage();
     $pdf->writeHTML(pdf_html($doc, $label), true, false, true, false, '');
     // שורת תחתית: מסמך ממוחשב וקוד אימות
     $pdf->SetAutoPageBreak(false, 0);
-    if ($pdf->GetY() > $pdf->getPageHeight() - 30) $pdf->AddPage();
+    if ($pdf->GetY() > $pdf->getPageHeight() - ($sig ? 52 : 30)) $pdf->AddPage();
+    if ($sig) pdf_stamp($pdf, $sig);
     $pdf->SetY(-24);
     $pdf->SetFont('dejavusans', '', 7.5);
     $pdf->SetTextColor(100, 100, 100);
     $pdf->Cell(0, 4, 'מסמך ממוחשב · ' . $b['bizName'] . ' · הופק ' . (new DateTime($doc['createdAt']))->setTimezone(new DateTimeZone('Asia/Jerusalem'))->format('d/m/Y H:i'), 0, 1, 'C');
     $pdf->Cell(0, 4, 'קוד אימות: ' . strtoupper(implode('-', str_split(substr($hash, 0, 16), 4))), 0, 1, 'C');
-    if (sig_status()['active']) $pdf->Cell(0, 4, 'המסמך חתום בחתימה אלקטרונית', 0, 1, 'C');
     return $pdf->Output('', 'S');
 }
 
-function pdf_sign(TCPDF $pdf): void {
+/* חותמת נראית בתחתית הדף, משמאל. לחיצה עליה ב-Adobe Reader פותחת את פרטי החתימה */
+function pdf_stamp(TCPDF $pdf, array $m): void {
+    $W = 82; $H = 17; $L = 14;
+    $y = $pdf->getPageHeight() - 47;
+    $fp = strtoupper(implode(':', str_split(openssl_x509_fingerprint($m['certs']['cert'], 'sha256'), 2)));
+    $when = (new DateTime('now', new DateTimeZone('Asia/Jerusalem')))->format('d/m/Y H:i');
+    $pdf->SetDrawColor(0, 168, 107);
+    $pdf->SetFillColor(240, 250, 245);
+    $pdf->SetLineWidth(0.4);
+    $pdf->RoundedRect($L, $y, $W, $H, 1.5, '1111', 'DF');
+    $pdf->SetTextColor(0, 90, 58);
+    // במצב ימין-לשמאל, SetX נמדד מהקצה הימני של הדף
+    $pdf->SetXY($pdf->getPageWidth() - $L - $W + 2, $y + 1.5);
+    $pdf->SetFont('dejavusans', 'B', 8);
+    $pdf->Cell($W - 4, 4.5, '✓ חתום דיגיטלית על ידי ' . $m['name'], 0, 2, 'R');
+    $pdf->SetFont('dejavusans', '', 7);
+    $pdf->SetTextColor(60, 60, 60);
+    $pdf->Cell($W - 4, 4, 'מועד החתימה: ' . $when, 0, 2, 'R');
+    $pdf->SetFont('dejavusansmono', '', 6.3);
+    $pdf->Cell($W - 4, 4, 'SHA-256: ' . substr($fp, 0, 47), 0, 2, 'R');
+    $pdf->setSignatureAppearance($L, $y, $W, $H, -1, 'Signature');
+}
+
+function pdf_sign(TCPDF $pdf): ?array {
     $m = sig_material();
-    if (!$m) return;
+    if (!$m) return null;
     $certs = $m['certs'];
     $extra = '';
     if (!empty($certs['extracerts'])) {
@@ -135,6 +168,7 @@ function pdf_sign(TCPDF $pdf): void {
         'Name' => $m['name'], 'Reason' => $m['reason'],
         'Location' => 'IL', 'ContactInfo' => (string)(settings()['email'] ?? ''),
     ]);
+    return $m;
 }
 
 /* המקור נוצר מיד בעת ההפקה ונשמר בארכיון. הקובץ והגיבוב שלו נעולים */
