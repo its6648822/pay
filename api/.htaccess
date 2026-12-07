@@ -1,0 +1,9 @@
+# Only index.php is reachable from the web. Config, libraries and storage are blocked.
+Options -Indexes
+RewriteEngine On
+RewriteRule ^index\.php$ - [L]
+RewriteRule ^$ index.php [L]
+RewriteRule .* - [F,L]
+<FilesMatch "^(config\.php|config\.sample\.php|.*\.sql|.*\.p12|.*\.pfx|.*\.pem|composer\.(json|lock))$">
+  Require all denied
+</FilesMatch>

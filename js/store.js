@@ -42,9 +42,9 @@ function defaultDB() {
     settings: {
       bizName: '', bizType: 'morshe', taxId: '', address: '', phone: '', email: '', website: '',
       logo: '', vatRate: 18, allocThreshold: 5000, payDays: 30, bank: '', footer: '', defaultNotes: '',
-      counters,
+      counters, lastBackup: '',
     },
-    customers: [], items: [], docs: [],
+    customers: [], items: [], docs: [], log: [],
   };
 }
 
@@ -58,7 +58,7 @@ function load() {
     const base = defaultDB();
     data.settings = Object.assign(base.settings, data.settings || {});
     data.settings.counters = Object.assign(base.settings.counters, (data.settings && data.settings.counters) || {});
-    ['customers', 'items', 'docs'].forEach(k => { if (!Array.isArray(data[k])) data[k] = []; });
+    ['customers', 'items', 'docs', 'log'].forEach(k => { if (!Array.isArray(data[k])) data[k] = []; });
     return data;
   } catch (e) {
     console.error(e);
@@ -66,7 +66,47 @@ function load() {
   }
 }
 
+/* ---------- מצב שרת ----------
+   כשהאתר רץ על שרת עם תיקיית api, הנתונים נשמרים במסד הנתונים והמסמכים מופקים בשרת.
+   בלי שרת (קובץ מקומי או GitHub Pages) הכול נשמר בדפדפן כמו קודם. */
+const API_URL = 'api/index.php';
+let SERVER = null;
+let LOGOS = {};
+const LOG_KINDS_EXTRA = { setup: 'הגדרה ראשונית', login: 'כניסה', password: 'שינוי סיסמה', import: 'ייבוא נתונים', bkmv: 'ייצוא מבנה אחיד', ita: 'רשות המסים', pdf_error: 'שגיאת PDF', other: 'אחר' };
+
+async function api(action, body) {
+  let res;
+  try {
+    res = await fetch(API_URL + '?a=' + action, {
+      method: body === undefined ? 'GET' : 'POST', credentials: 'same-origin',
+      headers: { 'X-Pay': '1', 'Content-Type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  } catch (e) { throw new Error('אין תקשורת עם השרת'); }
+  let j;
+  try { j = await res.json(); } catch (e) { const er = new Error('תשובה לא תקינה מהשרת'); er.status = res.status; throw er; }
+  if (!res.ok) { const er = new Error(j.error || 'שגיאה'); er.status = res.status; throw er; }
+  return j;
+}
+
+async function loadServerState() {
+  const st = await api('state');
+  DB = { settings: st.settings, customers: st.customers, items: st.items, docs: st.docs, log: st.log };
+  LOGOS = st.logos || {};
+  SERVER = st.server || {};
+}
+
+async function syncServer() {
+  try {
+    const r = await api('sync', { settings: DB.settings, customers: DB.customers, items: DB.items });
+    if (r.counters) DB.settings.counters = r.counters;
+  } catch (e) {
+    window.dispatchEvent(new CustomEvent('pay-error', { detail: 'השמירה בשרת נכשלה: ' + e.message }));
+  }
+}
+
 function save() {
+  if (SERVER) { clearTimeout(save.t); save.t = setTimeout(syncServer, 300); return true; }
   try {
     localStorage.setItem(DB_KEY, JSON.stringify(DB));
     return true;
@@ -187,11 +227,80 @@ function issueDoc(draft) {
   doc.totals = calc(doc);
   s.counters[doc.type] = doc.number + 1;
   DB.docs.push(doc);
+  logEvent('issue', doc.id, docLabel(doc) + ' · ' + money(doc.totals.total));
 
   const src = doc.refId && getDoc(doc.refId);
   if (src && src.type === 'quote') src.status = 'converted';
   save();
   return doc;
+}
+
+/* ---------- יומן פעולות ---------- */
+const LOG_KINDS = {
+  issue: 'הפקת מסמך', print: 'הפקת מקור', copy: 'הפקת העתק', cancel: 'ביטול מסמך', send: 'שליחה ללקוח',
+  backup: 'הורדת גיבוי', restore: 'שחזור מגיבוי', settings: 'עדכון הגדרות', seal: 'חתימת שלמות',
+};
+function logEvent(kind, docId, info) {
+  DB.log.push({ at: new Date().toISOString(), kind, docId: docId || '', info: info || '' });
+  if (SERVER) {
+    // הפקה, הדפסה וביטול נרשמים בשרת עצמו
+    if (['send', 'backup', 'settings'].includes(kind)) api('log', { kind, docId: docId || '', info: info || '' }).catch(() => {});
+    return;
+  }
+  if (DB.log.length > 5000) DB.log = DB.log.slice(-5000);
+}
+
+/* ---------- שלמות מסמכים: שרשרת גיבוב SHA-256 ----------
+   כל מסמך שהופק נחתם בגיבוב של תוכנו יחד עם הגיבוב של המסמך הקודם.
+   שינוי של מסמך קיים, מחיקה או הכנסה של מסמך בדיעבד שוברים את השרשרת. */
+const SEAL_FIELDS = ['id', 'type', 'number', 'date', 'due', 'customer', 'lines', 'discPct', 'inclVat', 'vatExempt',
+  'exemptReason', 'vatRate', 'payments', 'withholding', 'allocation', 'notes', 'refId', 'createdAt', 'biz', 'totals'];
+
+function canonical(v) {
+  if (Array.isArray(v)) return '[' + v.map(canonical).join(',') + ']';
+  if (v && typeof v === 'object') return '{' + Object.keys(v).sort().map(k => JSON.stringify(k) + ':' + canonical(v[k])).join(',') + '}';
+  return JSON.stringify(v === undefined ? null : v);
+}
+
+async function sha256(text) {
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
+function docPayload(doc) {
+  const o = {};
+  SEAL_FIELDS.forEach(k => { o[k] = doc[k]; });
+  return canonical(o);
+}
+
+async function sealDoc(doc) {
+  if (!(window.crypto && crypto.subtle)) return;
+  const sealed = DB.docs.filter(d => d.hash && d.id !== doc.id);
+  const prev = sealed.length ? sealed[sealed.length - 1].hash : '0';
+  doc.prevHash = prev;
+  doc.hash = await sha256(prev + '|' + docPayload(doc));
+  save();
+}
+
+/* מחזיר רשימת בעיות; רשימה ריקה = השרשרת תקינה */
+async function verifyChain() {
+  if (!(window.crypto && crypto.subtle)) return ['הדפדפן אינו תומך בבדיקת שלמות (נדרש HTTPS).'];
+  const problems = [];
+  let prev = '0';
+  for (const d of DB.docs) {
+    if (!d.hash) { problems.push(docLabel(d) + ': לא נחתם'); continue; }
+    if (d.prevHash !== prev) problems.push(docLabel(d) + ': רצף השרשרת נשבר (מסמך נמחק או הוכנס בדיעבד)');
+    const h = await sha256(d.prevHash + '|' + docPayload(d));
+    if (h !== d.hash) problems.push(docLabel(d) + ': תוכן המסמך שונה לאחר ההפקה');
+    prev = d.hash;
+  }
+  const seen = {};
+  DB.docs.forEach(d => {
+    const k = d.type + ':' + d.number;
+    if (seen[k]) problems.push(docLabel(d) + ': מספר כפול');
+    seen[k] = 1;
+  });
+  return problems;
 }
 
 /* ---------- לקוחות ---------- */
@@ -201,6 +310,8 @@ function upsertCustomer(c) {
   let found = DB.customers.find(x => (c.id && x.id === c.id) || (x.name.trim() === name && (x.taxId || '') === (c.taxId || '')));
   if (found) Object.assign(found, c, { id: found.id });
   else { found = Object.assign({ id: uid() }, c); DB.customers.push(found); }
+  if (found.consent && !found.consentDate) found.consentDate = today();
+  if (!found.consent) found.consentDate = '';
   save();
   return found;
 }
