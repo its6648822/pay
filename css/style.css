@@ -158,6 +158,15 @@ table { width: 100%; border-collapse: collapse; }
 .checks { list-style: none; padding: 0; margin: 0 0 16px; display: flex; flex-direction: column; gap: 6px; }
 .checks li { padding: 10px 14px; border-radius: 8px; font-size: 15px; }
 .checks .err { background: var(--pink); color: var(--pink-ink); font-weight: 500; }
+.checks .okline { background: light-dark(#d6f5e7, #0d3a27); color: var(--em-ink); font-weight: 500; }
+.warnband { background: var(--warn); color: var(--warn-ink); }
+.note { background: var(--warn); color: var(--warn-ink); padding: 10px 12px; border-radius: 8px; font-size: 14px; margin: 0; }
+.ok { color: var(--em-ink); font-weight: 700; }
+.bad { color: #c4204a; font-weight: 700; }
+.audit { margin: 12px 0; font-size: 14px; }
+.audit summary { cursor: pointer; font-weight: 700; min-height: 32px; }
+.audit ul { padding-inline-start: 18px; margin: 6px 0; }
+.p-hash { font-family: ui-monospace, Consolas, monospace; letter-spacing: .5px; }
 .checks .warn { background: var(--warn); color: var(--warn-ink); }
 .sticky-act { position: sticky; bottom: 0; display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 0; background: var(--bg); border-top: 1.5px solid var(--line); }
 #sum { display: flex; flex-direction: column; }
