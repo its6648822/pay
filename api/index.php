@@ -6,6 +6,7 @@ require __DIR__ . '/docs.php';
 require __DIR__ . '/pdf.php';
 require __DIR__ . '/ita.php';
 require __DIR__ . '/bkmv.php';
+require __DIR__ . '/cert.php';
 
 header('X-Content-Type-Options: nosniff');
 header('Referrer-Policy: same-origin');
@@ -141,6 +142,16 @@ try {
         case 'bkmv':
             require_login();
             bkmv_download(valid_date($_GET['from'] ?? ''), valid_date($_GET['to'] ?? ''));
+            break;
+
+        case 'cert_create':
+            require_login();
+            out(cert_create(body()));
+            break;
+
+        case 'cert_download':
+            require_login();
+            cert_download();
             break;
 
         case 'ita_connect':

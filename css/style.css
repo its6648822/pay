@@ -185,6 +185,7 @@ table { width: 100%; border-collapse: collapse; }
 .facts dd { margin: 0; font-weight: 500; }
 .auth { max-width: 480px; margin: 0 auto; }
 .auth form { display: flex; flex-direction: column; gap: 14px; margin-top: 16px; }
+.fp { font-family: ui-monospace, Consolas, monospace; font-size: 12px; overflow-wrap: anywhere; }
 fieldset h3 { font-size: 16px; margin: 18px 0 6px; }
 .logo-prev { display: flex; align-items: center; gap: 12px; }
 .logo-prev img { max-height: 56px; max-width: 160px; }

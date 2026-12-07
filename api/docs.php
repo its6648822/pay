@@ -293,5 +293,5 @@ function state(): array {
     $s = settings();
     $s['counters'] = counters();
     return ['settings' => $s, 'customers' => $load('customers'), 'items' => $load('items'), 'docs' => $docs, 'log' => $log, 'logos' => $logos,
-        'server' => ['ita' => ita_status(), 'signature' => !empty(cfg('signature')['enabled']), 'user' => $_SESSION['user'] ?? '']];
+        'server' => ['ita' => ita_status(), 'signature' => sig_status(), 'user' => $_SESSION['user'] ?? '']];
 }

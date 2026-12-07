@@ -118,23 +118,21 @@ function pdf_build(array $doc, string $label, string $hash): string {
     $pdf->SetTextColor(100, 100, 100);
     $pdf->Cell(0, 4, 'מסמך ממוחשב · ' . $b['bizName'] . ' · הופק ' . (new DateTime($doc['createdAt']))->setTimezone(new DateTimeZone('Asia/Jerusalem'))->format('d/m/Y H:i'), 0, 1, 'C');
     $pdf->Cell(0, 4, 'קוד אימות: ' . strtoupper(implode('-', str_split(substr($hash, 0, 16), 4))), 0, 1, 'C');
-    if (!empty(cfg('signature')['enabled'])) $pdf->Cell(0, 4, 'המסמך חתום בחתימה אלקטרונית', 0, 1, 'C');
+    if (sig_status()['active']) $pdf->Cell(0, 4, 'המסמך חתום בחתימה אלקטרונית', 0, 1, 'C');
     return $pdf->Output('', 'S');
 }
 
 function pdf_sign(TCPDF $pdf): void {
-    $sig = cfg('signature') ?? [];
-    if (empty($sig['enabled'])) return;
-    $raw = @file_get_contents((string)$sig['p12_file']);
-    if ($raw === false) throw new ApiError('קובץ התעודה לחתימה לא נמצא');
-    if (!openssl_pkcs12_read($raw, $certs, (string)$sig['password'])) throw new ApiError('לא ניתן לפתוח את תעודת החתימה (סיסמה שגויה?)');
+    $m = sig_material();
+    if (!$m) return;
+    $certs = $m['certs'];
     $extra = '';
     if (!empty($certs['extracerts'])) {
         $extra = tempnam(sys_get_temp_dir(), 'pay');
         file_put_contents($extra, implode("\n", $certs['extracerts']));
     }
     $pdf->setSignature($certs['cert'], $certs['pkey'], '', $extra, 2, [
-        'Name' => (string)($sig['name'] ?? ''), 'Reason' => (string)($sig['reason'] ?? ''),
+        'Name' => $m['name'], 'Reason' => $m['reason'],
         'Location' => 'IL', 'ContactInfo' => (string)(settings()['email'] ?? ''),
     ]);
 }

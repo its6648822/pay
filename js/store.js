@@ -72,7 +72,7 @@ function load() {
 const API_URL = 'api/index.php';
 let SERVER = null;
 let LOGOS = {};
-const LOG_KINDS_EXTRA = { setup: 'הגדרה ראשונית', login: 'כניסה', password: 'שינוי סיסמה', import: 'ייבוא נתונים', bkmv: 'ייצוא מבנה אחיד', ita: 'רשות המסים', pdf_error: 'שגיאת PDF', other: 'אחר' };
+const LOG_KINDS_EXTRA = { setup: 'הגדרה ראשונית', login: 'כניסה', password: 'שינוי סיסמה', import: 'ייבוא נתונים', bkmv: 'ייצוא מבנה אחיד', ita: 'רשות המסים', cert: 'תעודת חתימה', pdf_error: 'שגיאת PDF', other: 'אחר' };
 
 async function api(action, body) {
   let res;

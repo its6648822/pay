@@ -1085,7 +1085,7 @@
       <div class="btns">${ita.enabled && !ita.connected ? `<a class="btn primary" href="${API_URL}?a=ita_connect">חיבור לרשות המסים</a>` : ''}
       ${ita.connected ? '<button type="button" class="btn ghost" id="itaoff">ניתוק</button>' : ''}</div>
       <h3>חתימה אלקטרונית על PDF</h3>
-      <p>${SERVER.signature ? '<span class="ok">✓ פעילה</span>: כל קובץ PDF נחתם בתעודה שהוגדרה.' : 'לא הוגדרה תעודה. קובצי ה-PDF נשמרים בארכיון עם קוד אימות, ללא חתימה אלקטרונית.'}</p>
+      ${sigHTML(SERVER.signature || {})}
       <h3>שינוי סיסמה</h3>
       <form id="pwf" class="grid2" novalidate>
         <label>סיסמה נוכחית<input type="password" name="current" autocomplete="current-password"></label>
@@ -1095,8 +1095,39 @@
     </fieldset>`;
   }
 
+  function sigHTML(g) {
+    if (g.source === 'config') return '<p><span class="ok">✓ פעילה</span>: כל קובץ PDF נחתם בתעודה מגורם מאשר שהוגדרה בקובץ config.php.</p>';
+    if (g.source === 'self') return `<p><span class="ok">✓ פעילה</span>: חתימה אלקטרונית מאובטחת בתעודה שנוצרה בשרת של העסק. כל קובץ PDF נחתם בה.</p>
+      <dl class="facts"><dt>על שם</dt><dd>${esc(g.name)} · ${esc(g.taxId)}</dd><dt>נוצרה</dt><dd>${new Date(g.created).toLocaleDateString('he-IL')}</dd>
+      <dt>בתוקף עד</dt><dd>${fmtDate(g.notAfter)}</dd><dt>טביעת אצבע (SHA-256)</dt><dd><code class="fp" dir="ltr">${esc(g.fingerprint)}</code></dd></dl>
+      <p class="muted small">שמרו את טביעת האצבע ומסרו אותה ללקוחות ולרואה החשבון: היא מאפשרת לוודא שחתימה על מסמך שייכת לעסק. החתימה תופיע ב-PDF כ"חותם לא מוכר", כי התעודה לא הונפקה על ידי גורם מאשר.</p>
+      <div class="btns"><button type="button" class="btn ghost" id="fpcopy">העתקת טביעת האצבע</button><a class="btn ghost" href="${API_URL}?a=cert_download">הורדת התעודה הציבורית</a><button type="button" class="btn ghost" id="certnew">החלפת התעודה</button></div>`;
+    return `<p>אין תעודת חתימה. קובצי ה-PDF נשמרים בארכיון עם קוד אימות, ללא חתימה אלקטרונית.</p>
+      <p class="muted small">אפשר ליצור כאן תעודה עצמית לחתימה אלקטרונית מאובטחת. המפתח הפרטי נוצר בשרת שלכם ולא יוצא ממנו. מומלץ לוודא עם רואה החשבון שתעודה עצמית מספיקה לכם.</p>
+      <div class="btns"><button type="button" class="btn primary" id="certnew">יצירת תעודת חתימה</button></div>`;
+  }
+
+  function certDialog(replace) {
+    modal(`<h2>${replace ? 'החלפת תעודת החתימה' : 'יצירת תעודת חתימה'}</h2>
+      <p>התעודה תיווצר על שם <b>${esc(DB.settings.bizName)}</b>, מספר עוסק <b>${esc(DB.settings.taxId)}</b>, בתוקף ל-10 שנים. מסמכים שיופקו מעכשיו ייחתמו בה.${replace ? ' התעודה הקודמת תישמר בארכיון, כדי שאפשר יהיה לאמת מסמכים ישנים.' : ''}</p>
+      <form id="cf2" novalidate><label>לאישור, הקלידו את סיסמת הכניסה שלכם<input type="password" name="password" autocomplete="current-password"></label>
+      <div class="actions"><button class="btn primary">${replace ? 'החלפה' : 'יצירה'}</button><button type="button" class="btn ghost" data-close>ביטול</button></div></form>`, body => {
+      $('#cf2', body).onsubmit = async e => {
+        e.preventDefault();
+        try {
+          toast('יוצר תעודה…');
+          SERVER.signature = await api('cert_create', { password: e.target.password.value, replace });
+          closeModal(); toast('תעודת החתימה נוצרה', 'ok'); settings();
+        } catch (er) { toast(er.message, 'err'); }
+      };
+    });
+  }
+
   function bindServerSection() {
     if (!SERVER) return;
+    const g = SERVER.signature || {};
+    if ($('#certnew')) $('#certnew').onclick = () => certDialog(g.source === 'self');
+    if ($('#fpcopy')) $('#fpcopy').onclick = () => navigator.clipboard.writeText(g.fingerprint).then(() => toast('הועתק', 'ok'), () => toast('ההעתקה נחסמה', 'err'));
     $('#logout').onclick = () => api('logout', {}).finally(() => location.reload());
     if ($('#itaoff')) $('#itaoff').onclick = () => api('ita_disconnect', {}).then(loadServerState).then(settings).catch(e => toast(e.message, 'err'));
     $('#pwf').onsubmit = e => {
