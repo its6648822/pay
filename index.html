@@ -8,13 +8,15 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Heebo:wght@400;500;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/style.css?v=3">
+<link rel="stylesheet" href="css/style.css?v=4">
 <script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
 </head>
 <body>
 <header class="top no-print">
+  <button class="burger" id="burger" aria-label="תפריט" aria-expanded="false" aria-controls="mainnav"><span></span><span></span><span></span></button>
   <a class="brand" href="#dashboard"><span class="mark" aria-hidden="true">₪</span>חשבוניות</a>
-  <nav class="nav" aria-label="ניווט ראשי">
+  <div class="nav-shade" id="navshade" hidden></div>
+  <nav class="nav" id="mainnav" aria-label="ניווט ראשי">
     <a href="#dashboard" data-nav="dashboard">ראשי</a>
     <a href="#docs" data-nav="docs">מסמכים</a>
     <a href="#customers" data-nav="customers">לקוחות</a>
@@ -23,11 +25,19 @@
     <a href="#settings" data-nav="settings">הגדרות</a>
   </nav>
 </header>
+<script>
+(()=>{const b=document.getElementById('burger'),n=document.getElementById('mainnav'),sh=document.getElementById('navshade');
+const set=o=>{document.body.classList.toggle('nav-open',o);b.setAttribute('aria-expanded',o);sh.hidden=!o;if(o)(n.querySelector('a.on')||n.querySelector('a[data-nav]')).focus();};
+b.onclick=()=>set(!document.body.classList.contains('nav-open'));sh.onclick=()=>set(false);
+n.addEventListener('click',e=>{if(e.target.closest('a'))set(false)});
+addEventListener('keydown',e=>{if(e.key==='Escape'&&document.body.classList.contains('nav-open')){set(false);b.focus()}});
+addEventListener('hashchange',()=>set(false));})();
+</script>
 <div id="storage-warn" class="storage-warn no-print" hidden>הדפדפן חוסם אחסון מקומי. הנתונים לא יישמרו אחרי סגירת הדף.</div>
 <main id="view"></main>
 <div id="modal" class="modal no-print" hidden><div class="modal-card" role="dialog" aria-modal="true" id="modal-body"></div></div>
 <div id="toast" role="status" aria-live="polite" class="no-print"></div>
-<script src="js/store.js?v=3"></script>
-<script src="js/app.js?v=3"></script>
+<script src="js/store.js?v=4"></script>
+<script src="js/app.js?v=4"></script>
 </body>
 </html>
