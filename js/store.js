@@ -72,7 +72,7 @@ function load() {
 const API_URL = 'api/index.php';
 let SERVER = null;
 let LOGOS = {};
-const LOG_KINDS_EXTRA = { setup: 'הגדרה ראשונית', login: 'כניסה', password: 'שינוי סיסמה', import: 'ייבוא נתונים', bkmv: 'ייצוא מבנה אחיד', ita: 'רשות המסים', cert: 'תעודת חתימה', pdf_error: 'שגיאת PDF', other: 'אחר' };
+const LOG_KINDS_EXTRA = { setup: 'הגדרה ראשונית', login: 'כניסה', password: 'שינוי סיסמה', import: 'ייבוא נתונים', bkmv: 'ייצוא מבנה אחיד', ita: 'רשות המסים', cert: 'תעודת חתימה', admin: 'ניהול מערכת', pdf_error: 'שגיאת PDF', other: 'אחר' };
 
 async function api(action, body) {
   let res;
@@ -94,6 +94,8 @@ async function loadServerState() {
   DB = { settings: st.settings, customers: st.customers, items: st.items, docs: st.docs, log: st.log };
   LOGOS = st.logos || {};
   SERVER = st.server || {};
+  const na = document.getElementById('nav-admin');
+  if (na) na.hidden = SERVER.role !== 'admin';
 }
 
 async function syncServer() {

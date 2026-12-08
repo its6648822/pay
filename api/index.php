@@ -7,6 +7,7 @@ require __DIR__ . '/pdf.php';
 require __DIR__ . '/ita.php';
 require __DIR__ . '/bkmv.php';
 require __DIR__ . '/cert.php';
+require __DIR__ . '/admin.php';
 
 header('X-Content-Type-Options: nosniff');
 header('Referrer-Policy: same-origin');
@@ -16,7 +17,8 @@ try {
     switch ($a) {
         case 'session':
             $hasUser = (int)db()->query('SELECT COUNT(*) FROM users')->fetchColumn() > 0;
-            out(['server' => true, 'needsSetup' => !$hasUser, 'loggedIn' => $hasUser && logged_in(), 'user' => $_SESSION['user'] ?? '']);
+            $me = $hasUser ? current_user() : null;
+            out(['server' => true, 'needsSetup' => !$hasUser, 'loggedIn' => (bool)$me, 'user' => $me['username'] ?? '']);
             break;
 
         case 'setup': // יצירת המשתמש הראשון בלבד
@@ -27,10 +29,14 @@ try {
             $u = str($b['username'] ?? '', 100);
             $p = (string)($b['password'] ?? '');
             if ($u === '' || mb_strlen($p) < 10) throw new ApiError('יש לבחור שם משתמש וסיסמה של 10 תווים לפחות');
-            db()->prepare('INSERT INTO users (username, pass_hash, created_at) VALUES (?, ?, ?)')->execute([$u, password_hash($p, PASSWORD_DEFAULT), now()]);
+            if (!(int)db()->query('SELECT COUNT(*) FROM businesses WHERE id = 1')->fetchColumn())
+                db()->prepare("INSERT INTO businesses (id, name, active, created_at) VALUES (1, 'העסק הראשי', 1, ?)")->execute([now()]);
+            $hash = password_hash($p, PASSWORD_DEFAULT);
+            db()->prepare("INSERT INTO users (username, pass_hash, created_at, business_id, role, active) VALUES (?, ?, ?, 1, 'admin', 1)")->execute([$u, $hash, now()]);
             session_regenerate_id(true);
             $_SESSION['uid'] = (int)db()->lastInsertId();
-            $_SESSION['user'] = $u;
+            $_SESSION['pv'] = pass_version($hash);
+            set_bid(1);
             kv_set('counters', counters());
             audit('setup', '', $u);
             out(['ok' => true]);
@@ -48,15 +54,20 @@ try {
             $st = db()->prepare('SELECT * FROM users WHERE username = ?');
             $st->execute([str($b['username'] ?? '', 100)]);
             $user = $st->fetch();
-            if (!$user || !password_verify((string)($b['password'] ?? ''), $user['pass_hash'])) {
+            if (!$user || !password_verify((string)($b['password'] ?? ''), $user['pass_hash']) || !(int)$user['active']) {
                 db()->prepare('INSERT INTO login_attempts (ip, at) VALUES (?, ?)')->execute([$ip, now()]);
                 usleep(400000);
                 throw new ApiError('שם משתמש או סיסמה שגויים', 401);
             }
             db()->prepare('DELETE FROM login_attempts WHERE ip = ?')->execute([$ip]);
+            $st = db()->prepare('SELECT active FROM businesses WHERE id = ?');
+            $st->execute([$user['business_id']]);
+            if (!(int)$st->fetchColumn()) throw new ApiError('החשבון של העסק מושבת. פנו למנהל המערכת.', 403);
             session_regenerate_id(true);
             $_SESSION['uid'] = (int)$user['id'];
-            $_SESSION['user'] = $user['username'];
+            $_SESSION['pv'] = pass_version($user['pass_hash']);
+            db()->prepare('UPDATE users SET last_login = ? WHERE id = ?')->execute([now(), $user['id']]);
+            set_bid((int)$user['business_id']);
             audit('login', '', $user['username']);
             out(['ok' => true]);
             break;
@@ -76,7 +87,9 @@ try {
             $user = $st->fetch();
             if (!password_verify((string)($b['current'] ?? ''), $user['pass_hash'])) throw new ApiError('הסיסמה הנוכחית שגויה', 401);
             if (mb_strlen((string)($b['next'] ?? '')) < 10) throw new ApiError('הסיסמה החדשה צריכה לכלול 10 תווים לפחות');
-            db()->prepare('UPDATE users SET pass_hash = ? WHERE id = ?')->execute([password_hash((string)$b['next'], PASSWORD_DEFAULT), $user['id']]);
+            $hash = password_hash((string)$b['next'], PASSWORD_DEFAULT);
+            db()->prepare('UPDATE users SET pass_hash = ? WHERE id = ?')->execute([$hash, $user['id']]);
+            $_SESSION['pv'] = pass_version($hash);
             audit('password');
             out(['ok' => true]);
             break;
@@ -111,7 +124,7 @@ try {
             $r = find_doc(str($b['id'] ?? '', 40));
             if (!$r) throw new ApiError('המסמך לא נמצא', 404);
             $copy = !empty($b['copy']) || (int)$r['print_count'] > 0;
-            if (empty($b['copy'])) db()->prepare('UPDATE docs SET print_count = print_count + 1 WHERE id = ?')->execute([$r['id']]);
+            if (empty($b['copy'])) db()->prepare('UPDATE docs SET print_count = print_count + 1 WHERE business_id = ? AND id = ?')->execute([bid(), $r['id']]);
             audit($copy ? 'copy' : 'print', $r['id'], 'הדפסה');
             out(['label' => $copy ? (empty($b['copy']) ? 'העתק נאמן למקור' : 'העתק') : 'מקור', 'printCount' => (int)$r['print_count'] + (empty($b['copy']) ? 1 : 0)]);
             break;
@@ -131,7 +144,7 @@ try {
             require_login();
             $id = isset($_GET['id']) ? str($_GET['id'], 40) : null;
             $p = verify_docs($id);
-            out(['ok' => !$p, 'problems' => $p, 'count' => (int)db()->query('SELECT COUNT(*) FROM docs')->fetchColumn()]);
+            out(['ok' => !$p, 'problems' => $p, 'count' => doc_count()]);
             break;
 
         case 'import':
@@ -168,6 +181,33 @@ try {
             require_login();
             kv_set('ita_tokens', null);
             audit('ita', '', 'ניתוק מרשות המסים');
+            out(['ok' => true]);
+            break;
+
+        case 'admin_list':
+            require_admin();
+            out(admin_list());
+            break;
+
+        case 'admin_business_create':
+            require_admin();
+            out(admin_create_business(body()));
+            break;
+
+        case 'admin_business_update':
+            require_admin();
+            admin_update_business(body());
+            out(['ok' => true]);
+            break;
+
+        case 'admin_user_create':
+            require_admin();
+            out(admin_add_user(body()));
+            break;
+
+        case 'admin_user_update':
+            require_admin();
+            admin_update_user(body());
             out(['ok' => true]);
             break;
 

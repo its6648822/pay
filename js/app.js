@@ -67,7 +67,7 @@
     const [name, a, b] = (location.hash.slice(1) || 'dashboard').split('/');
     $$('.nav a').forEach(x => x.classList.toggle('on', x.dataset.nav === (name === 'doc' || name === 'new' ? 'docs' : name === 'customer' ? 'customers' : name)));
     window.scrollTo(0, 0);
-    const views = { dashboard, docs: docsList, new: () => newDoc(a, b), doc: () => docView(a), customers, customer: () => customerView(a), items, reports, settings };
+    const views = { dashboard, docs: docsList, new: () => newDoc(a, b), doc: () => docView(a), customers, customer: () => customerView(a), items, reports, settings, admin: adminView };
     (views[name] || dashboard)();
   }
   window.addEventListener('hashchange', route);
@@ -1068,11 +1068,120 @@
     });
   }
 
+  /* ---------- ניהול מערכת: עסקים ומשתמשים (מנהל בלבד) ---------- */
+  const BIZ_TYPES_ADMIN = { morshe: 'עוסק מורשה', company: 'חברה בע"מ', patur: 'עוסק פטור' };
+  const when = v => v ? new Date(v.replace(' ', 'T') + 'Z').toLocaleString('he-IL', { dateStyle: 'short', timeStyle: 'short' }) : '—';
+
+  async function adminView() {
+    if (!SERVER || SERVER.role !== 'admin') { location.hash = '#dashboard'; return; }
+    view.innerHTML = `<section class="band"><div class="row-head"><h1>ניהול מערכת</h1><button class="btn primary" id="addbiz">עסק חדש</button></div>
+      <p class="muted">כל עסק עובד בנפרד: לקוחות, מסמכים, מספור, תעודת חתימה וחיבור לרשות המסים משלו. עסקים לא נמחקים בגלל חובת שמירת המסמכים, אבל אפשר להשבית אותם.</p>
+      <div id="al"><p class="muted">טוען…</p></div></section>`;
+    $('#addbiz').onclick = bizDialog;
+    let data;
+    try { data = await api('admin_list'); } catch (e) { $('#al').innerHTML = empty(esc(e.message)); return; }
+    if (location.hash !== '#admin') return;
+    const me = data.me;
+    $('#al').innerHTML = data.businesses.map(b => `<article class="admbiz${b.active ? '' : ' off'}">
+      <div class="row-head"><h2>${esc(b.name)} ${b.id === 1 ? '<span class="badge">העסק הראשי</span>' : ''} ${b.active ? '' : '<span class="badge st-cancelled">מושבת</span>'}</h2>
+        <div class="btns"><button class="btn ghost sm" data-editbiz="${b.id}">עריכת פרטים</button><button class="btn ghost sm" data-adduser="${b.id}">הוספת משתמש</button>
+        ${b.id === 1 ? '' : `<button class="btn ${b.active ? 'danger-ghost' : 'ghost'} sm" data-bizactive="${b.id}" data-on="${b.active ? 0 : 1}">${b.active ? 'השבתת העסק' : 'הפעלת העסק'}</button>`}</div></div>
+      <dl class="facts"><dt>מספר עוסק / ח.פ.</dt><dd>${esc(b.settings.taxId) || '—'} · ${BIZ_TYPES_ADMIN[b.settings.bizType] || ''}</dd>
+        <dt>מסמכים</dt><dd>${b.docs}${b.lastDoc ? ' · אחרון ' + fmtDate(b.lastDoc) : ''}</dd><dt>נפתח</dt><dd>${when(b.created)}</dd></dl>
+      <div class="scroll"><table class="list stack"><thead><tr><th>משתמש</th><th>תפקיד</th><th>סטטוס</th><th>כניסה אחרונה</th><th></th></tr></thead><tbody>
+      ${b.users.map(u => `<tr><td><b>${esc(u.username)}</b>${u.id === me ? ' <span class="muted small">(אתה)</span>' : ''}</td>
+        <td>${u.role === 'admin' ? 'מנהל מערכת' : 'משתמש'}</td><td>${u.active ? '<span class="badge st-issued">פעיל</span>' : '<span class="badge st-cancelled">מושבת</span>'}</td>
+        <td class="nw">${when(u.lastLogin)}</td>
+        <td><div class="btns"><button class="btn ghost sm" data-pw="${u.id}" data-name="${esc(u.username)}">איפוס סיסמה</button>
+        ${u.id === me ? '' : `<button class="btn ghost sm" data-uactive="${u.id}" data-on="${u.active ? 0 : 1}">${u.active ? 'השבתה' : 'הפעלה'}</button>
+          ${b.id === 1 ? `<button class="btn ghost sm" data-role="${u.id}" data-to="${u.role === 'admin' ? 'user' : 'admin'}">${u.role === 'admin' ? 'הסרת ניהול' : 'הפיכה למנהל'}</button>` : ''}
+          <button class="btn danger-ghost sm" data-udel="${u.id}" data-name="${esc(u.username)}">מחיקה</button>`}</div></td></tr>`).join('')
+        || '<tr><td colspan="5" class="muted">אין משתמשים</td></tr>'}
+      </tbody></table></div></article>`).join('');
+
+    const act = (fn, msg) => fn.then(() => { toast(msg, 'ok'); adminView(); }).catch(e => toast(e.message, 'err'));
+    $$('[data-editbiz]').forEach(x => x.onclick = () => bizDialog(data.businesses.find(b => b.id === +x.dataset.editbiz)));
+    $$('[data-adduser]').forEach(x => x.onclick = () => userDialog(data.businesses.find(b => b.id === +x.dataset.adduser)));
+    $$('[data-bizactive]').forEach(x => x.onclick = () => {
+      const on = x.dataset.on === '1';
+      const go = () => act(api('admin_business_update', { id: +x.dataset.bizactive, active: on }), on ? 'העסק הופעל' : 'העסק הושבת');
+      on ? go() : confirmBox('השבתת העסק', 'כל המשתמשים של העסק ינותקו ולא יוכלו להיכנס. המסמכים נשמרים, ואפשר להפעיל את העסק מחדש בכל עת.', 'השבתה', go, true);
+    });
+    $$('[data-uactive]').forEach(x => x.onclick = () => act(api('admin_user_update', { id: +x.dataset.uactive, active: x.dataset.on === '1' }), x.dataset.on === '1' ? 'המשתמש הופעל' : 'המשתמש הושבת ונותק'));
+    $$('[data-role]').forEach(x => x.onclick = () => act(api('admin_user_update', { id: +x.dataset.role, role: x.dataset.to }), 'התפקיד עודכן'));
+    $$('[data-udel]').forEach(x => x.onclick = () => confirmBox('מחיקת משתמש', `המשתמש <b>${esc(x.dataset.name)}</b> יימחק. המסמכים של העסק לא נפגעים.`, 'מחיקה',
+      () => act(api('admin_user_update', { id: +x.dataset.udel, delete: true }), 'המשתמש נמחק'), true));
+    $$('[data-pw]').forEach(x => x.onclick = () => modal(`<h2>איפוס סיסמה: ${esc(x.dataset.name)}</h2>
+      <form id="rpf" novalidate><label>סיסמה חדשה (10 תווים לפחות)<input name="password" type="text" autocomplete="off" value="${genPass()}"></label>
+      <p class="muted small">העבירו את הסיסמה למשתמש בדרך בטוחה. אם הוא מחובר כרגע, הוא ינותק.</p>
+      <div class="actions"><button class="btn primary">איפוס</button><button type="button" class="btn ghost" data-close>ביטול</button></div></form>`, body => {
+      $('#rpf', body).onsubmit = e => { e.preventDefault(); act(api('admin_user_update', { id: +x.dataset.pw, password: e.target.password.value }).then(closeModal), 'הסיסמה אופסה'); };
+    }));
+  }
+
+  function genPass() {
+    const abc = 'abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    return Array.from(crypto.getRandomValues(new Uint32Array(14)), n => abc[n % abc.length]).join('');
+  }
+
+  function bizDialog(b) {
+    const edit = b && b.id;
+    const v = edit ? b.settings : { bizName: '', bizType: 'morshe', taxId: '', address: '', phone: '', email: '' };
+    modal(`<h2>${edit ? 'עריכת פרטי העסק' : 'עסק חדש'}</h2>
+      <form id="bf" class="grid2" novalidate>
+        <label>שם העסק *<input name="bizName" value="${esc(v.bizName)}" required></label>
+        <label>סוג העסק<select name="bizType">${Object.entries(BIZ_TYPES_ADMIN).map(([k, n]) => `<option value="${k}" ${v.bizType === k ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
+        <label>מספר עוסק / ח.פ.<input name="taxId" value="${esc(v.taxId)}" inputmode="numeric"></label>
+        ${edit ? `<label>טלפון<input name="phone" value="${esc(v.phone)}"></label><label>כתובת<input name="address" value="${esc(v.address)}"></label>
+          <label>דוא"ל<input name="email" type="email" value="${esc(v.email)}"></label>`
+        : `<label>שם משתמש לבעל העסק *<input name="username" autocomplete="off" required></label>
+          <label>סיסמה ראשונית *<input name="password" type="text" autocomplete="off" value="${genPass()}"></label>
+          <p class="muted small full">שאר הפרטים (כתובת, טלפון, לוגו) בעל העסק ממלא בהגדרות אחרי הכניסה הראשונה.</p>`}
+        <div class="actions full"><button class="btn primary">${edit ? 'שמירה' : 'פתיחת העסק'}</button><button type="button" class="btn ghost" data-close>ביטול</button></div>
+      </form>`, body => {
+      $('#bf', body).onsubmit = async e => {
+        e.preventDefault();
+        const f = Object.fromEntries(new FormData(e.target).entries());
+        if (!f.bizName.trim()) return toast('יש להזין את שם העסק', 'err');
+        try {
+          if (edit) {
+            const { username, password, ...settings } = f;
+            await api('admin_business_update', { id: b.id, settings });
+            if (b.id === 1 && DB.settings) Object.assign(DB.settings, settings);
+          } else {
+            await api('admin_business_create', { name: f.bizName, bizType: f.bizType, taxId: f.taxId, username: f.username, password: f.password });
+          }
+          closeModal(); toast(edit ? 'הפרטים נשמרו' : 'העסק נפתח. מסרו לבעל העסק את שם המשתמש והסיסמה.', 'ok'); adminView();
+        } catch (er) { toast(er.message, 'err'); }
+      };
+    });
+  }
+
+  function userDialog(b) {
+    modal(`<h2>משתמש חדש: ${esc(b.name)}</h2>
+      <form id="uf" novalidate>
+        <label>שם משתמש<input name="username" autocomplete="off" required></label>
+        <label>סיסמה ראשונית (10 תווים לפחות)<input name="password" type="text" autocomplete="off" value="${genPass()}"></label>
+        ${b.id === 1 ? '<label class="check"><input type="checkbox" name="admin"> מנהל מערכת (גישה לדף הניהול)</label>' : ''}
+        <p class="muted small">המשתמש יראה ויפיק מסמכים של העסק הזה בלבד.</p>
+        <div class="actions"><button class="btn primary">הוספה</button><button type="button" class="btn ghost" data-close>ביטול</button></div>
+      </form>`, body => {
+      $('#uf', body).onsubmit = async e => {
+        e.preventDefault();
+        const f = e.target;
+        try {
+          await api('admin_user_create', { businessId: b.id, username: f.username.value, password: f.password.value, role: f.admin && f.admin.checked ? 'admin' : 'user' });
+          closeModal(); toast('המשתמש נוסף', 'ok'); adminView();
+        } catch (er) { toast(er.message, 'err'); }
+      };
+    });
+  }
+
   /* ---------- שרת: חשבון, רשות המסים, חתימה ---------- */
   function serverSection() {
     const ita = SERVER.ita || {};
     return `<fieldset><legend>שרת וחיבורים</legend>
-      <p>מחובר כ-<b>${esc(SERVER.user)}</b> · <button type="button" class="btn ghost sm" id="logout">יציאה</button></p>
+      <p>מחובר כ-<b>${esc(SERVER.user)}</b>${SERVER.business ? ' · עסק: <b>' + esc(SERVER.business) + '</b>' : ''} · <button type="button" class="btn ghost sm" id="logout">יציאה</button></p>
       <h3>רשות המסים: מספרי הקצאה</h3>
       <p>${!ita.enabled ? 'החיבור לא הוגדר בקובץ config.php. עד אז מזינים מספרי הקצאה ידנית.'
         : ita.connected ? `<span class="ok">✓ מחובר (${esc(ita.environment)})</span>. מספר הקצאה יתבקש אוטומטית בעת ההפקה.`

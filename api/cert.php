@@ -9,9 +9,12 @@ declare(strict_types=1);
 const SELF_P12 = 'selfsigned.p12';
 
 /* חומר החתימה הפעיל: תעודה מגורם מאשר מ-config.php, או התעודה העצמית */
+/* תעודה מ-config.php שייכת לבעל המערכת, ולכן חותמת רק את המסמכים של עסק 1 */
+function config_sig_active(): bool { return bid() === 1 && !empty((cfg('signature') ?? [])['enabled']); }
+
 function sig_material(): ?array {
     $sig = cfg('signature') ?? [];
-    if (!empty($sig['enabled'])) {
+    if (config_sig_active()) {
         $raw = @file_get_contents((string)$sig['p12_file']);
         if ($raw === false) throw new ApiError('קובץ התעודה לחתימה לא נמצא');
         if (!openssl_pkcs12_read($raw, $certs, (string)$sig['password'])) throw new ApiError('לא ניתן לפתוח את תעודת החתימה (סיסמה שגויה?)');
@@ -26,7 +29,7 @@ function sig_material(): ?array {
 }
 
 function sig_status(): array {
-    if (!empty((cfg('signature') ?? [])['enabled'])) return ['active' => true, 'source' => 'config'];
+    if (config_sig_active()) return ['active' => true, 'source' => 'config'];
     $m = kv_get('selfsign');
     if (!$m) return ['active' => false, 'source' => ''];
     return ['active' => true, 'source' => 'self', 'name' => $m['name'], 'taxId' => $m['taxId'], 'fingerprint' => $m['fingerprint'],

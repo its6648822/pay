@@ -27,8 +27,8 @@ function bkmv_build(string $from, string $to): array {
     $s = settings();
     $vat = fn9($s['taxId'], 9);
     $primary = fn9((string)random_int(100000000, 999999999) . (string)random_int(100000, 999999), 15);
-    $st = db()->prepare("SELECT * FROM docs WHERE type <> 'quote' AND doc_date BETWEEN ? AND ? ORDER BY seq");
-    $st->execute([$from, $to]);
+    $st = db()->prepare("SELECT * FROM docs WHERE business_id = ? AND type <> 'quote' AND doc_date BETWEEN ? AND ? ORDER BY seq");
+    $st->execute([bid(), $from, $to]);
     $rows = $st->fetchAll();
 
     $lines = [];

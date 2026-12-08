@@ -181,7 +181,7 @@ function pdf_archive_original(string $id): void {
     $path = storage_dir('pdf') . '/' . $name;
     if (file_put_contents($path, $bytes, LOCK_EX) === false) throw new ApiError('שמירת קובץ המקור נכשלה');
     @chmod($path, 0440);
-    db()->prepare('UPDATE docs SET pdf_file = ?, pdf_sha256 = ? WHERE id = ? AND pdf_file IS NULL')->execute([$name, hash('sha256', $bytes), $id]);
+    db()->prepare('UPDATE docs SET pdf_file = ?, pdf_sha256 = ? WHERE business_id = ? AND id = ? AND pdf_file IS NULL')->execute([$name, hash('sha256', $bytes), bid(), $id]);
 }
 
 function pdf_download(string $id, bool $copy): void {
@@ -193,11 +193,11 @@ function pdf_download(string $id, bool $copy): void {
         if (!$r['pdf_file']) { pdf_archive_original($id); $r = find_doc($id); }
         $bytes = file_get_contents(storage_dir('pdf') . '/' . basename((string)$r['pdf_file']));
         if ($bytes === false || hash('sha256', $bytes) !== $r['pdf_sha256']) throw new ApiError('קובץ המקור בארכיון פגום. הריצו בדיקת שלמות.');
-        db()->prepare('UPDATE docs SET print_count = print_count + 1 WHERE id = ?')->execute([$id]);
+        db()->prepare('UPDATE docs SET print_count = print_count + 1 WHERE business_id = ? AND id = ?')->execute([bid(), $id]);
         audit('print', $id, 'הורדת PDF מקור');
     } else {
         $bytes = pdf_build($doc, 'העתק נאמן למקור', $r['hash']);
-        if (!$copy) db()->prepare('UPDATE docs SET print_count = print_count + 1 WHERE id = ?')->execute([$id]);
+        if (!$copy) db()->prepare('UPDATE docs SET print_count = print_count + 1 WHERE business_id = ? AND id = ?')->execute([bid(), $id]);
         audit('copy', $id, 'הורדת PDF העתק');
     }
     $fname = TYPES[$r['type']]['name'] . ' ' . $r['number'] . ($original ? '' : ' - העתק') . '.pdf';

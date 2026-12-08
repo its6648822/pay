@@ -114,10 +114,26 @@ function tx_rollback(): void {
 }
 
 function find_doc(string $id): ?array {
-    $st = db()->prepare('SELECT * FROM docs WHERE id = ?');
-    $st->execute([$id]);
+    $st = db()->prepare('SELECT * FROM docs WHERE business_id = ? AND id = ?');
+    $st->execute([bid(), $id]);
     $r = $st->fetch();
     return $r ?: null;
+}
+
+function biz_docs(): array {
+    $st = db()->prepare('SELECT * FROM docs WHERE business_id = ? ORDER BY seq');
+    $st->execute([bid()]);
+    return $st->fetchAll();
+}
+function doc_count(): int {
+    $st = db()->prepare('SELECT COUNT(*) FROM docs WHERE business_id = ?');
+    $st->execute([bid()]);
+    return (int)$st->fetchColumn();
+}
+function last_hash(): string {
+    $st = db()->prepare('SELECT hash FROM docs WHERE business_id = ? ORDER BY seq DESC LIMIT 1');
+    $st->execute([bid()]);
+    return $st->fetchColumn() ?: '0';
 }
 
 function row_to_doc(array $r): array {
@@ -140,20 +156,20 @@ function issue_doc(array $in): array {
 
     tx_begin();
     try {
-        if (is_mysql()) db()->query("SELECT v FROM kv WHERE k = 'counters' FOR UPDATE")->fetch();
+        if (is_mysql()) { kv_get('counters') === null && kv_set('counters', counters()); $l = db()->prepare("SELECT v FROM kv WHERE business_id = ? AND k = 'counters' FOR UPDATE"); $l->execute([bid()]); $l->fetch(); }
         $c = counters();
         $number = (int)$c[$d['type']];
         $doc = array_merge($d, ['id' => uid(), 'number' => $number, 'createdAt' => now_iso(), 'biz' => biz_snapshot(), 'totals' => $tot]);
         if ($ita) $doc['allocation'] = ita_request_allocation($doc);
-        $prev = db()->query('SELECT hash FROM docs ORDER BY seq DESC LIMIT 1')->fetchColumn() ?: '0';
+        $prev = last_hash();
         $payload = seal_payload($doc);
-        db()->prepare('INSERT INTO docs (id, type, number, doc_date, created_at, payload, hash, prev_hash, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
-            ->execute([$doc['id'], $doc['type'], $number, $doc['date'], now(), $payload, chain_hash($prev, $payload), $prev, 'issued']);
+        db()->prepare('INSERT INTO docs (business_id, id, type, number, doc_date, created_at, payload, hash, prev_hash, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+            ->execute([bid(), $doc['id'], $doc['type'], $number, $doc['date'], now(), $payload, chain_hash($prev, $payload), $prev, 'issued']);
         $c[$d['type']] = $number + 1;
         kv_set('counters', $c);
         if ($d['refId'] !== '') {
             $ref = find_doc($d['refId']);
-            if ($ref && $ref['type'] === 'quote') db()->prepare("UPDATE docs SET status = 'converted' WHERE id = ?")->execute([$ref['id']]);
+            if ($ref && $ref['type'] === 'quote') db()->prepare("UPDATE docs SET status = 'converted' WHERE business_id = ? AND id = ?")->execute([bid(), $ref['id']]);
         }
         audit('issue', $doc['id'], TYPES[$doc['type']]['name'] . ' ' . $number . ' · ' . money($tot['total']) . ($ita ? ' · הקצאה ' . $doc['allocation'] : ''));
         tx_commit();
@@ -170,10 +186,10 @@ function cancel_doc(string $id): void {
     if (!$r) throw new ApiError('המסמך לא נמצא', 404);
     if (TYPES[$r['type']]['fiscal']) throw new ApiError('מסמך חשבונאי אינו ניתן לביטול. יש להפיק חשבונית זיכוי.');
     if ($r['status'] === 'cancelled') return;
-    $st = db()->prepare("SELECT COUNT(*) FROM docs WHERE status <> 'cancelled' AND payload LIKE ?");
-    $st->execute(['%"refId":' . json_encode($id) . '%']);
+    $st = db()->prepare("SELECT COUNT(*) FROM docs WHERE business_id = ? AND status <> 'cancelled' AND payload LIKE ?");
+    $st->execute([bid(), '%"refId":' . json_encode($id) . '%']);
     if ((int)$st->fetchColumn()) throw new ApiError('לא ניתן לבטל מסמך שהופקו ממנו מסמכים אחרים.');
-    db()->prepare("UPDATE docs SET status = 'cancelled' WHERE id = ?")->execute([$id]);
+    db()->prepare("UPDATE docs SET status = 'cancelled' WHERE business_id = ? AND id = ?")->execute([bid(), $id]);
     audit('cancel', $id, TYPES[$r['type']]['name'] . ' ' . $r['number']);
 }
 
@@ -182,8 +198,7 @@ function verify_docs(?string $onlyId = null): array {
     $problems = [];
     $prev = '0';
     $last = [];
-    $rows = db()->query('SELECT * FROM docs ORDER BY seq')->fetchAll();
-    foreach ($rows as $r) {
+    foreach (biz_docs() as $r) {
         $label = TYPES[$r['type']]['name'] . ' ' . $r['number'];
         $mine = $onlyId === null || $onlyId === $r['id'];
         if ($mine) {
@@ -204,7 +219,7 @@ function verify_docs(?string $onlyId = null): array {
 
 /* ייבוא נתונים מהגרסה המקומית (localStorage). מותר רק כשאין עדיין מסמכים בשרת */
 function import_local(array $db): array {
-    if ((int)db()->query('SELECT COUNT(*) FROM docs')->fetchColumn() > 0) throw new ApiError('כבר יש מסמכים בשרת. ייבוא אפשרי רק לשרת ריק.');
+    if (doc_count() > 0) throw new ApiError('כבר יש מסמכים בשרת. ייבוא אפשרי רק לשרת ריק.');
     $docs = is_array($db['docs'] ?? null) ? $db['docs'] : [];
     tx_begin();
     try {
@@ -222,8 +237,8 @@ function import_local(array $db): array {
                 'createdAt' => str($x['createdAt'] ?? now_iso(), 40), 'biz' => $biz, 'totals' => $tot]);
             $payload = seal_payload($doc);
             $hash = chain_hash($prev, $payload);
-            db()->prepare('INSERT INTO docs (id, type, number, doc_date, created_at, payload, hash, prev_hash, print_count, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-                ->execute([$doc['id'], $doc['type'], $doc['number'], $doc['date'], now(), $payload, $hash, $prev,
+            db()->prepare('INSERT INTO docs (business_id, id, type, number, doc_date, created_at, payload, hash, prev_hash, print_count, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+                ->execute([bid(), $doc['id'], $doc['type'], $doc['number'], $doc['date'], now(), $payload, $hash, $prev,
                     (int)($x['printCount'] ?? 0), in_array($x['status'] ?? '', ['cancelled', 'converted'], true) ? $x['status'] : 'issued']);
             $prev = $hash;
             $c[$doc['type']] = max((int)$c[$doc['type']], $doc['number'] + 1);
@@ -253,8 +268,8 @@ function save_sync(array $in, bool $inTx = false): void {
             $c = counters();
             foreach ($in['settings']['counters'] as $t => $n) {
                 if (!isset(TYPES[$t])) continue;
-                $st = db()->prepare('SELECT COUNT(*) FROM docs WHERE type = ?');
-                $st->execute([$t]);
+                $st = db()->prepare('SELECT COUNT(*) FROM docs WHERE business_id = ? AND type = ?');
+                $st->execute([bid(), $t]);
                 if (!(int)$st->fetchColumn()) $c[$t] = max(1, (int)$n);
             }
             kv_set('counters', $c);
@@ -270,28 +285,32 @@ function save_sync(array $in, bool $inTx = false): void {
             $clean = [];
             foreach ($row as $k => $v) if (is_string($k) && strlen($k) <= 30) $clean[$k] = is_bool($v) ? $v : (is_numeric($v) && !is_string($v) ? $v : str($v, 1000));
             $j = json_encode($clean, JSON_UNESCAPED_UNICODE);
-            $sql = is_mysql() ? "INSERT INTO $tbl (id, data, updated_at) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE data = VALUES(data), updated_at = VALUES(updated_at)"
-                              : "INSERT INTO $tbl (id, data, updated_at) VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at";
-            db()->prepare($sql)->execute([$id, $j, now()]);
+            $sql = is_mysql() ? "INSERT INTO $tbl (business_id, id, data, updated_at) VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE data = VALUES(data), updated_at = VALUES(updated_at)"
+                              : "INSERT INTO $tbl (business_id, id, data, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(business_id, id) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at";
+            db()->prepare($sql)->execute([bid(), $id, $j, now()]);
         }
         // רשומות שנמחקו בדפדפן
-        $existing = db()->query("SELECT id FROM $tbl")->fetchAll(PDO::FETCH_COLUMN);
-        foreach (array_diff($existing, $ids) as $gone) db()->prepare("DELETE FROM $tbl WHERE id = ?")->execute([$gone]);
+        $st = db()->prepare("SELECT id FROM $tbl WHERE business_id = ?");
+        $st->execute([bid()]);
+        foreach (array_diff($st->fetchAll(PDO::FETCH_COLUMN), $ids) as $gone) db()->prepare("DELETE FROM $tbl WHERE business_id = ? AND id = ?")->execute([bid(), $gone]);
     }
 }
 
 function state(): array {
-    $docs = array_map('row_to_doc', db()->query('SELECT * FROM docs ORDER BY seq')->fetchAll());
+    $docs = array_map('row_to_doc', biz_docs());
     $logos = [];
     foreach ($docs as $d) {
         $ref = $d['biz']['logoRef'] ?? '';
         if ($ref && !isset($logos[$ref])) $logos[$ref] = kv_get('logo_' . $ref, '');
     }
-    $load = fn($t) => array_map(fn($r) => json_decode($r['data'], true), db()->query("SELECT data FROM $t")->fetchAll());
-    $log = array_reverse(db()->query('SELECT at, kind, doc_id, info FROM audit ORDER BY id DESC LIMIT 2000')->fetchAll());
+    $load = function ($t) { $st = db()->prepare("SELECT data FROM $t WHERE business_id = ?"); $st->execute([bid()]); return array_map(fn($r) => json_decode($r['data'], true), $st->fetchAll()); };
+    $st = db()->prepare('SELECT at, kind, doc_id, info FROM audit WHERE business_id = ? ORDER BY id DESC LIMIT 2000');
+    $st->execute([bid()]);
+    $log = array_reverse($st->fetchAll());
     $log = array_map(fn($e) => ['at' => str_replace(' ', 'T', $e['at']) . 'Z', 'kind' => $e['kind'], 'docId' => $e['doc_id'], 'info' => $e['info']], $log);
     $s = settings();
     $s['counters'] = counters();
     return ['settings' => $s, 'customers' => $load('customers'), 'items' => $load('items'), 'docs' => $docs, 'log' => $log, 'logos' => $logos,
-        'server' => ['ita' => ita_status(), 'signature' => sig_status(), 'user' => $_SESSION['user'] ?? '']];
+        'server' => ['ita' => ita_status(), 'signature' => sig_status(), 'user' => current_user()['username'], 'role' => current_user()['role'],
+            'business' => current_user()['biz_name']]];
 }
