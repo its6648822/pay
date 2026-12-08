@@ -771,8 +771,12 @@
     const draw = () => {
       const q = $('#cq').value.trim().toLowerCase();
       const list = DB.customers.filter(c => !q || [c.name, c.taxId, c.phone, c.email].join(' ').toLowerCase().includes(q)).sort((a, b) => a.name.localeCompare(b.name, 'he'));
-      $('#cl').innerHTML = list.length ? `<div class="scroll"><table class="list stack"><thead><tr><th>שם</th><th>ת.ז./ח.פ.</th><th>טלפון</th><th>דוא"ל</th><th class="n">מסמכים</th><th class="n">יתרה פתוחה</th></tr></thead>
-        <tbody>${list.map(c => { const s = custStats(c); return `<tr class="link" data-href="#customer/${c.id}"><td><a href="#customer/${c.id}">${esc(c.name)}</a></td><td>${esc(c.taxId)}</td><td class="nw">${esc(c.phone)}</td><td>${esc(c.email)}</td><td class="n">${s.docs.length}</td><td class="n nw">${s.open ? money(s.open) : ''}</td></tr>`; }).join('')}</tbody></table></div>`
+      $('#cl').innerHTML = list.length ? `<div class="scroll"><table class="list doclist"><thead><tr><th>לקוח</th><th>ת.ז./ח.פ. · טלפון</th><th class="n">יתרה פתוחה</th><th class="n">מסמכים</th></tr></thead>
+        <tbody>${list.map(c => { const s = custStats(c); return `<tr class="link" data-href="#customer/${c.id}">
+          <td class="dl-doc"><a href="#customer/${c.id}"><b>${esc(c.name)}</b></a></td>
+          <td class="dl-cust">${[c.taxId, c.phone].filter(Boolean).map(esc).join(' · ') || '—'}</td>
+          <td class="dl-sum n nw">${s.open ? money(s.open) : '<span class="muted">—</span>'}</td>
+          <td class="dl-st n">${s.docs.length === 1 ? 'מסמך אחד' : s.docs.length + ' מסמכים'}</td></tr>`; }).join('')}</tbody></table></div>`
         : empty(DB.customers.length ? 'לא נמצאו לקוחות.' : 'אין עדיין לקוחות. לקוחות נשמרים אוטומטית בעת הפקת מסמך, או שאפשר להוסיף ידנית.');
     };
     $('#cq').addEventListener('input', draw);

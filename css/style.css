@@ -199,6 +199,7 @@ table { width: 100%; border-collapse: collapse; }
 .doclist .dl-doc a { color: inherit; text-decoration: none; font-weight: 500; }
 .doclist .dl-doc b { font-weight: 800; }
 .doclist .dl-cust { color: var(--muted); }
+.doclist td.dl-st.n { color: var(--muted); white-space: nowrap; }
 .doclist .dl-sum { font-weight: 700; }
 .doclist tbody tr:hover { background: var(--soft); }
 @media (max-width: 600px) {
