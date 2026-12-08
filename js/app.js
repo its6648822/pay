@@ -153,16 +153,15 @@
     });
   }
 
+  /* רשימת מסמכים: שורה אחת לכל מסמך. לחיצה פותחת את דף המסמך */
   function docTable(list) {
-    return `<div class="scroll"><table class="list stack">
-      <thead><tr><th>מסמך</th><th>מספר</th><th>תאריך</th><th>לקוח</th><th class="n">סכום</th><th>סטטוס</th><th class="n">יתרה</th></tr></thead>
-      <tbody>${list.map(d => {
-        const st = status(d), b = balance(d);
-        return `<tr class="link" data-href="#doc/${d.id}">
-          <td><a href="#doc/${d.id}">${TYPES[d.type].name}</a></td><td>${d.number}</td><td class="nw">${fmtDate(d.date)}</td>
-          <td>${esc(d.customer.name)}</td><td class="n nw">${TYPES[d.type].negative ? '−' : ''}${money(d.totals.total)}</td>
-          <td>${badge(st)}</td><td class="n nw">${b > 0 ? money(b) : ''}</td></tr>`;
-      }).join('')}</tbody></table></div>`;
+    return `<div class="scroll"><table class="list doclist">
+      <thead><tr><th>מסמך</th><th>לקוח</th><th class="n">סכום</th><th>סטטוס</th></tr></thead>
+      <tbody>${list.map(d => `<tr class="link" data-href="#doc/${d.id}">
+          <td class="dl-doc"><a href="#doc/${d.id}">${TYPES[d.type].name} <b>${d.number}</b></a></td>
+          <td class="dl-cust">${esc(d.customer.name)}</td>
+          <td class="dl-sum n nw">${TYPES[d.type].negative ? '−' : ''}${money(d.totals.total)}</td>
+          <td class="dl-st">${badge(status(d))}</td></tr>`).join('')}</tbody></table></div>`;
   }
   view.addEventListener('click', e => {
     const tr = e.target.closest('tr.link');

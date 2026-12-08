@@ -195,6 +195,20 @@ table { width: 100%; border-collapse: collapse; }
 /* תצוגת מסמך */
 .docview { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 28px; padding: 24px max(3vw, 16px) 48px; align-items: start; }
 .side h1 { font-size: 30px; }
+.doclist td { vertical-align: middle; }
+.doclist .dl-doc a { color: inherit; text-decoration: none; font-weight: 500; }
+.doclist .dl-doc b { font-weight: 800; }
+.doclist .dl-cust { color: var(--muted); }
+.doclist .dl-sum { font-weight: 700; }
+.doclist tbody tr:hover { background: var(--soft); }
+@media (max-width: 600px) {
+  .doclist thead { display: none; }
+  .doclist tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; padding: 10px 2px; border-bottom: 1px solid var(--line); }
+  .doclist td { border: 0; padding: 0; }
+  .doclist .dl-cust { grid-column: 1; grid-row: 2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .doclist .dl-sum { grid-column: 2; grid-row: 1; }
+  .doclist .dl-st { grid-column: 2; grid-row: 2; justify-self: end; }
+}
 .stack-btns { display: flex; flex-direction: column; gap: 8px; margin: 18px 0; }
 .admbiz { border: 1.5px solid var(--line); border-radius: var(--r); padding: 18px clamp(14px, 2vw, 22px); margin-bottom: 18px; }
 .admbiz.off { opacity: .7; }
