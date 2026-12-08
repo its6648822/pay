@@ -175,7 +175,7 @@
     view.innerHTML = `
       <section class="band">
         <div class="row-head"><h1>מסמכים</h1>
-          <div class="btns"><button class="btn ghost" id="exp">ייצוא לאקסל (CSV)</button><a class="btn primary" href="#new/${allowedTypes()[0]}">מסמך חדש</a></div></div>
+          <div class="btns"><a class="btn primary" href="#new/${allowedTypes()[0]}">מסמך חדש</a></div></div>
         <div class="filters">
           <label>חיפוש<input id="fq" type="search" placeholder="לקוח, מספר או תיאור" value="${esc(filt.q)}"></label>
           <label>סוג<select id="ft"><option value="">הכול</option>${TYPE_ORDER.map(t => `<option value="${t}" ${filt.type === t ? 'selected' : ''}>${TYPES[t].name}</option>`).join('')}</select></label>
@@ -193,11 +193,6 @@
     };
     const bind = (id, k) => $(id).addEventListener('input', e => { filt[k] = e.target.value; draw(); });
     bind('#fq', 'q'); bind('#ft', 'type'); bind('#fs', 'status'); bind('#ff', 'from'); bind('#fto', 'to');
-    $('#exp').onclick = () => {
-      const list = filtered();
-      if (!list.length) return toast('אין מסמכים לייצוא', 'err');
-      download('documents-' + today() + '.csv', csv(docRows(list)), 'text/csv;charset=utf-8');
-    };
     draw();
   }
 
