@@ -1264,6 +1264,7 @@
   function authScreen(kind) {
     $$('.nav').forEach(n => { n.hidden = true; });
     view.innerHTML = `<section class="band narrow auth">
+      <div class="brandbig" dir="ltr"><img src="img/logo.svg" alt=""><span><b>Pro</b>Invoice</span></div>
       <h1>${kind === 'setup' ? 'הגדרה ראשונית' : 'כניסה'}</h1>
       <p class="muted">${kind === 'setup' ? 'יוצרים משתמש לבעל העסק. רק מי שיודע את הסיסמה יוכל להפיק ולצפות במסמכים.' : 'המערכת מחוברת לשרת. יש להיכנס כדי להמשיך.'}</p>
       <form id="af" novalidate>

@@ -41,8 +41,14 @@ p { margin: .3em 0; }
 
 /* כותרת */
 .top { position: sticky; top: 0; z-index: 20; display: flex; align-items: center; gap: 12px; background: var(--top); color: #fff; padding: 10px max(5vw, 16px); }
-.brand { display: flex; align-items: center; gap: 10px; color: #fff; text-decoration: none; font-weight: 800; font-size: 20px; }
-.mark { display: grid; place-items: center; width: 34px; height: 34px; background: var(--em); color: #00140b; border-radius: 8px; font-size: 19px; }
+.brand { margin-right: auto; display: flex; align-items: center; gap: 10px; color: #fff; text-decoration: none; }
+.brand .logo { display: block; width: 36px; height: 36px; }
+.brand .word { font-size: 22px; font-weight: 500; letter-spacing: -.02em; color: #a8ecce; line-height: 1; }
+.brand .word b { font-weight: 800; color: #fff; }
+.auth .brandbig { display: flex; align-items: center; gap: 12px; margin-bottom: 18px; }
+.auth .brandbig img { width: 52px; height: 52px; }
+.auth .brandbig span { font-size: 30px; font-weight: 500; letter-spacing: -.02em; color: var(--em-ink); }
+.auth .brandbig b { font-weight: 800; color: var(--ink); }
 .burger { position: relative; z-index: 50; flex: none; width: 44px; height: 44px; display: inline-flex; flex-direction: column; justify-content: center; align-items: center; gap: 5px; background: transparent; border: 0; border-radius: 8px; cursor: pointer; padding: 0; }
 .burger:hover { background: #1e1e1e; }
 .burger:focus-visible { outline: 2px solid var(--em); outline-offset: 2px; }

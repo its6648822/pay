@@ -3,18 +3,20 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>מערכת חשבוניות</title>
+<title>ProInvoice · הפקת חשבוניות וקבלות</title>
+<link rel="icon" href="img/logo.svg" type="image/svg+xml">
+<meta name="theme-color" content="#0b0b0b">
 <meta name="description" content="הפקת חשבוניות מס, קבלות, חשבוניות עסקה, זיכויים והצעות מחיר">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Heebo:wght@400;500;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/style.css?v=6">
+<link rel="stylesheet" href="css/style.css?v=7">
 <script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
 </head>
 <body>
 <header class="top no-print">
   <button class="burger" id="burger" aria-label="תפריט" aria-expanded="false" aria-controls="mainnav"><span></span><span></span><span></span></button>
-  <a class="brand" href="#dashboard"><span class="mark" aria-hidden="true">₪</span>חשבוניות</a>
+  <a class="brand" href="#dashboard" dir="ltr" aria-label="ProInvoice: לדף הראשי"><img class="logo" src="img/logo.svg" alt="" width="36" height="36"><span class="word"><b>Pro</b>Invoice</span></a>
   <div class="nav-shade" id="navshade" hidden></div>
   <nav class="nav" id="mainnav" aria-label="ניווט ראשי">
     <a href="#dashboard" data-nav="dashboard">ראשי</a>
@@ -38,7 +40,7 @@ addEventListener('hashchange',()=>set(false));})();
 <main id="view"></main>
 <div id="modal" class="modal no-print" hidden><div class="modal-card" role="dialog" aria-modal="true" id="modal-body"></div></div>
 <div id="toast" role="status" aria-live="polite" class="no-print"></div>
-<script src="js/store.js?v=6"></script>
-<script src="js/app.js?v=6"></script>
+<script src="js/store.js?v=7"></script>
+<script src="js/app.js?v=7"></script>
 </body>
 </html>
