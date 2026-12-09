@@ -96,6 +96,12 @@ async function loadServerState() {
   SERVER = st.server || {};
   const na = document.getElementById('nav-admin');
   if (na) na.hidden = SERVER.role !== 'admin';
+  const out = document.getElementById('nav-out');
+  if (out) {
+    out.hidden = !SERVER.user;
+    document.getElementById('nav-user').textContent = 'מחובר כ-' + SERVER.user + (SERVER.business ? ' · ' + SERVER.business : '');
+    document.getElementById('nav-logout').onclick = () => api('logout', {}).catch(() => {}).finally(() => { location.hash = ''; location.reload(); });
+  }
 }
 
 async function syncServer() {
