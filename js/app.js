@@ -998,6 +998,9 @@
       body = `<p class="muted">השידור לרשות המסים לא הוגדר בשרת (ita בקובץ config.php).</p>`;
     } else if (!ita.connected) {
       body = `<p>כדי לשדר את הקבצים יש להתחבר לרשות המסים.</p><div class="btns no-print"><a class="btn ghost" href="#settings">להגדרות ולחיבור</a></div>`;
+    } else if (sd.state === 'none') {
+      body = `<p><b>${esc(sd.error)}</b></p><p class="muted small">נבדק ב-${when(sd.at)}. אם תתקבל דרישה לתקופה הזו, אפשר לשדר מכאן.</p>
+        <div class="btns no-print"><button class="btn ghost" id="ofsend">שידור לרשות המסים</button></div>`;
     } else {
       body = `${sd.state === 'error' ? `<p class="err-text">השידור נכשל ב-${when(sd.at)}: ${esc(sd.error)}</p>` : '<p>הקבצים עוד לא שודרו.</p>'}
         <div class="btns no-print"><button class="btn primary" id="ofsend">${sd.state === 'error' ? 'ניסיון שידור חוזר' : 'שידור לרשות המסים'}</button></div>`;
@@ -1048,14 +1051,19 @@
       <div id="ofout"></div>
       <h2 class="no-print">הפקות קודמות</h2>
       <div class="no-print scroll">${runs.length ? `<table class="list"><thead><tr><th>הופק</th><th>תקופה</th><th>נתיב</th><th class="n">רשומות</th><th>שידור</th></tr></thead>
-        <tbody>${runs.map(r => `<tr class="link" data-href="#openformat/${esc(r.id)}"><td class="nw">${esc(r.date)} ${esc(r.time)}</td><td class="nw">${ofDate(r.from)} – ${ofDate(r.to)}</td><td dir="ltr" class="mono small">${esc(r.path)}</td><td class="n">${ofNum(Object.values(r.counts || {}).reduce((a, b) => a + b, 0))}</td><td>${!r.send ? '<span class="muted">לא שודר</span>' : r.send.state === 'error' ? '<span class="late">נכשל</span>' : esc((r.send.files || []).every(f => f.status === 'Approved') ? 'אושר' : (r.send.files || []).some(f => f.status === 'Rejected') ? 'נדחה' : 'שודר')}</td></tr>`).join('')}</tbody></table>` : empty('עדיין לא הופקו קבצים.')}</div>
+        <tbody>${runs.map(r => `<tr class="link" data-href="#openformat/${esc(r.id)}"><td class="nw">${esc(r.date)} ${esc(r.time)}</td><td class="nw">${ofDate(r.from)} – ${ofDate(r.to)}</td><td dir="ltr" class="mono small">${esc(r.path)}</td><td class="n">${ofNum(Object.values(r.counts || {}).reduce((a, b) => a + b, 0))}</td><td>${!r.send ? '<span class="muted">לא שודר</span>' : r.send.state === 'error' ? '<span class="late">נכשל</span>' : r.send.state === 'none' ? '<span class="muted">אין דרישה</span>' : esc((r.send.files || []).every(f => f.status === 'Approved') ? 'אושר' : (r.send.files || []).some(f => f.status === 'Rejected') ? 'נדחה' : 'שודר')}</td></tr>`).join('')}</tbody></table>` : empty('עדיין לא הופקו קבצים.')}</div>
     </section>`;
     const rd = () => { rep.from = $('#off').value; rep.to = $('#oft').value; };
     $('#ofp').onchange = e => { if (P[e.target.value]) { [rep.from, rep.to] = P[e.target.value]; $('#off').value = rep.from; $('#oft').value = rep.to; } };
     $('#off').onchange = $('#oft').onchange = () => { rd(); $('#ofp').value = ''; };
     $('#ofgo').onclick = async e => {
       rd(); e.target.disabled = true;
-      try { const r = await api('bkmv_create', { from: rep.from, to: rep.to }); toast('הקבצים הופקו', 'ok'); location.hash = '#openformat/' + r.id; }
+      try {
+        const r = await api('bkmv_create', { from: rep.from, to: rep.to });
+        const st = r.send && r.send.state;
+        toast(st === 'sent' ? 'הקבצים הופקו ושודרו לרשות המסים' : st === 'none' ? r.send.error : st === 'error' ? 'הקבצים הופקו, השידור נכשל' : 'הקבצים הופקו', st === 'error' ? 'err' : 'ok');
+        location.hash = '#openformat/' + r.id;
+      }
       catch (er) { toast(er.message, 'err'); e.target.disabled = false; }
     };
     $('#ofsum').onclick = async () => {

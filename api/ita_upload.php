@@ -21,6 +21,9 @@ function uni_urls(): array {
                               : 'https://ita-api.taxes.gov.il/shaam/tsandbox/FilesStatusApi/v1/Files/get-file-status',
     ], $c['urls'] ?? []);
 }
+const UNI_NO_REQ = 'אין דרישה פתוחה מרשות המסים לקובץ במבנה אחיד לתיק ולתקופה האלה. ההפקה נשמרה ולא שודרה.';
+class UniNoRequirement extends ApiError {}
+
 function uni_sandbox(): bool { return ((cfg('ita') ?? [])['environment'] ?? 'sandbox') !== 'production'; }
 
 /* בקשת HTTP כללית: מחזירה קוד, גוף וכותרות התשובה */
@@ -150,6 +153,8 @@ function bkmv_send(string $id): array {
         if ($rep !== '') $body['representorCompanyId'] = (int)$rep;
         $res = http_call('POST', uni_urls()['uni_links'], json_encode($body), ['Content-Type: application/json', 'Accept: application/json', 'Authorization: Bearer ' . ita_access_token()]);
         $j = json_decode($res['body'], true) ?: [];
+        // אין דרישה פתוחה לתיק ולתקופה: ההפקה נשמרת ולא משודרת
+        if (preg_match('/no requirement/i', (string)($j['error']['message'] ?? ''))) throw new UniNoRequirement(UNI_NO_REQ);
         if ($res['code'] !== 200 || empty($j['success']) || count($j['data']['files'] ?? []) < 2) throw uni_error($res, 'קבלת קישורי השידור נכשלה');
         $files = [];
         foreach (['INI', 'BKM'] as $i => $kind) {
@@ -159,6 +164,11 @@ function bkmv_send(string $id): array {
         }
         $send = ['state' => 'sent', 'at' => now_iso(), 'uniqueId' => (string)($j['data']['uniqueId'] ?? ''), 'files' => $files, 'sandbox' => uni_sandbox()];
         audit('ita', '', 'שידור מבנה אחיד ' . $run['path'] . ' · ' . $send['uniqueId']);
+    } catch (UniNoRequirement $e) {
+        $send = ['state' => 'none', 'at' => now_iso(), 'error' => $e->getMessage(), 'sandbox' => uni_sandbox()];
+        of_run_update($id, function ($r) use ($send) { $r['send'] = $send; return $r; });
+        audit('ita', '', 'מבנה אחיד ' . $run['path'] . ': אין דרישה פתוחה, לא שודר');
+        throw $e;
     } catch (ApiError $e) {
         $send = ['state' => 'error', 'at' => now_iso(), 'error' => $e->getMessage(), 'sandbox' => uni_sandbox()];
         of_run_update($id, function ($r) use ($send) { $r['send'] = $send; return $r; });
