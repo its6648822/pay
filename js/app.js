@@ -65,9 +65,9 @@
     if (document.body.classList.contains('server') && !SERVER) return;
     closeModal();
     const [name, a, b] = (location.hash.slice(1) || 'dashboard').split('/');
-    $$('.nav a').forEach(x => x.classList.toggle('on', x.dataset.nav === (name === 'doc' || name === 'new' ? 'docs' : name === 'customer' ? 'customers' : name)));
+    $$('.nav a').forEach(x => x.classList.toggle('on', x.dataset.nav === (name === 'doc' || name === 'new' ? 'docs' : name === 'customer' ? 'customers' : name === 'openformat' ? 'reports' : name)));
     window.scrollTo(0, 0);
-    const views = { dashboard, docs: docsList, new: () => newDoc(a, b), doc: () => docView(a), customers, customer: () => customerView(a), items, reports, settings, admin: () => adminView(a) };
+    const views = { dashboard, docs: docsList, new: () => newDoc(a, b), doc: () => docView(a), customers, customer: () => customerView(a), items, reports, settings, admin: () => adminView(a), openformat: () => openFormat(a) };
     (views[name] || dashboard)();
   }
   window.addEventListener('hashchange', route);
@@ -904,7 +904,7 @@
 
     view.innerHTML = `<section class="band">
       <div class="row-head"><h1>דוחות</h1><div class="btns"><button class="btn ghost" id="repexp">ייצוא מסמכי התקופה (CSV)</button>
-        ${SERVER ? `<a class="btn ghost" href="${API_URL}?a=bkmv&from=${rep.from}&to=${rep.to}">ייצוא במבנה אחיד (BKMVDATA)</a>` : ''}</div></div>
+        ${SERVER ? `<a class="btn ghost" href="#openformat">קבצים במבנה אחיד</a>` : ''}</div></div>
       <div class="filters">
         <label>תקופה<select id="rp"><option value="">מותאם אישית</option>${Object.keys(P).map(k => `<option ${P[k][0] === rep.from && P[k][1] === rep.to ? 'selected' : ''}>${k}</option>`).join('')}</select></label>
         <label>מתאריך<input type="date" id="rf" value="${rep.from}"></label>
@@ -930,6 +930,110 @@
     $('#rf').onchange = e => { rep.from = e.target.value; reports(); };
     $('#rt').onchange = e => { rep.to = e.target.value; reports(); };
     $('#repexp').onclick = () => list.length ? download('report-' + rep.from + '-' + rep.to + '.csv', csv(docRows(list)), 'text/csv;charset=utf-8') : toast('אין מסמכים בתקופה', 'err');
+  }
+
+  /* ---------- מבנה אחיד (הוראה 36/1998, מפרט 1.31) ---------- */
+  const ofDate = iso => iso ? iso.slice(8, 10) + '/' + iso.slice(5, 7) + '/' + iso.slice(0, 4) : '';
+  const ofNum = n => Number(n || 0).toLocaleString('he-IL');
+
+  // דוח הפקה לפי נספח 4 (סעיף 5.4)
+  function ofRunReport(r) {
+    const recs = Object.keys(r.counts || {}).filter(k => r.counts[k] > 0);
+    const NAMES = { A100: 'רשומת פתיחה', B100: 'תנועות בהנהלת חשבונות', B110: 'חשבון בהנהלת חשבונות', C100: 'כותרת מסמך', D110: 'פרטי מסמך', D120: 'פרטי קבלות', M100: 'פריטים במלאי', Z900: 'רשומת סיום' };
+    const total = recs.reduce((a, k) => a + r.counts[k], 0);
+    return `<div class="paper ofrep">
+      <h2>הפקת קבצים במבנה אחיד</h2>
+      <table class="kv">
+        <tr><th>מספר עוסק מורשה</th><td dir="ltr">${esc(r.vat)}</td></tr>
+        <tr><th>שם בית העסק</th><td>${esc(r.bizName)}</td></tr>
+      </table>
+      <p class="ofok">ביצוע ממשק פתוח הסתיים בהצלחה</p>
+      <table class="kv">
+        <tr><th>הנתונים נשמרו בנתיב</th><td dir="ltr" class="mono">${esc(r.path)}</td></tr>
+        <tr><th>טווח תאריכים</th><td>מ-${ofDate(r.from)} עד ${ofDate(r.to)}</td></tr>
+      </table>
+      <h3>פירוט סך סוגי הרשומות בקובץ BKMVDATA.TXT</h3>
+      <table class="list"><thead><tr><th>קוד רשומה</th><th>תיאור רשומה</th><th class="n">סך רשומות</th></tr></thead>
+        <tbody>${recs.map(k => `<tr><td>${k}</td><td>${NAMES[k] || ''}</td><td class="n">${ofNum(r.counts[k])}</td></tr>`).join('')}
+        <tr class="tot"><td></td><td>סה"כ</td><td class="n">${ofNum(total)}</td></tr></tbody></table>
+      <table class="kv">
+        <tr><th>הנתונים הופקו באמצעות תוכנת</th><td>${esc(r.software)}</td></tr>
+        <tr><th>מספר תעודת רישום</th><td>${esc(r.regNumber || '—')}</td></tr>
+        <tr><th>תאריך ושעת ההפקה</th><td>${esc(r.date)} ${esc(r.time)}</td></tr>
+      </table>
+    </div>`;
+  }
+
+  // דוח מסמכים לפי סעיף 2.6: כמות וסכום לכל סוג מסמך בנספח 1
+  function ofDocsReport(rows, from, to) {
+    const s = DB.settings;
+    return `<div class="paper ofrep">
+      <h2>דוח מסמכים לתקופה – לבדיקת הפקת מבנה אחיד</h2>
+      <table class="kv">
+        <tr><th>מספר עוסק</th><td dir="ltr">${esc(s.taxId)}</td></tr>
+        <tr><th>שם בית העסק</th><td>${esc(s.bizName)}</td></tr>
+        <tr><th>טווח תאריכים</th><td>מ-${ofDate(from)} עד ${ofDate(to)}</td></tr>
+      </table>
+      <table class="list"><thead><tr><th>קוד</th><th>סוג מסמך</th><th class="n">כמות</th><th class="n">סה"כ (ש"ח)</th></tr></thead>
+        <tbody>${rows.map(x => `<tr class="${x.managed ? '' : 'mutedrow'}"><td>${x.code}</td><td>${esc(x.name)}${x.managed ? '' : ' <span class="muted small">(לא מנוהל בתוכנה)</span>'}</td><td class="n">${ofNum(x.count)}</td><td class="n nw">${money(x.sum)}</td></tr>`).join('')}</tbody></table>
+      <p class="muted small">הסכומים כוללים מע"מ, למעט קבלות שבהן מוצג הסכום שהתקבל בפועל. מסמכים מבוטלים נכללים בקובץ ובדוח לפי המפרט.</p>
+      <p class="muted small">הופק ב-${new Date().toLocaleString('he-IL')}</p>
+    </div>`;
+  }
+
+  async function openFormat(runId) {
+    if (!SERVER) { view.innerHTML = `<section class="band narrow"><h1>קבצים במבנה אחיד</h1>${empty('הפקת קבצים במבנה אחיד זמינה רק כשהמערכת רצה על שרת.')}</section>`; return; }
+    if (!rep.from) [rep.from, rep.to] = periods()['השנה הקודמת'];
+    view.innerHTML = `<section class="band"><p class="muted">טוען…</p></section>`;
+    let runs = [];
+    try { runs = (await api('bkmv_runs')).runs || []; } catch (e) { toast(e.message, 'err'); }
+    const run = runId && runs.find(r => r.id === runId);
+    if (run) {
+      view.innerHTML = `<section class="band">
+        <div class="row-head no-print"><h1>דוח הפקה</h1><div class="btns">
+          <a class="btn primary" href="${API_URL}?a=bkmv_file&id=${encodeURIComponent(run.id)}">הורדת הקבצים (ZIP)</a>
+          <button class="btn ghost" id="ofprint">הדפסה</button>
+          <a class="btn ghost" href="#openformat">חזרה</a></div></div>
+        ${ofRunReport(run)}
+        <h2 class="no-print">מסמכים שנכללו בהפקה</h2>
+        <div class="no-print">${ofDocsReport((run.docs || []).filter(x => x.count), run.from, run.to)}</div>
+      </section>`;
+      $('#ofprint').onclick = () => { try { window.print(); } catch (e) { toast('הדפסה אינה זמינה בדפדפן זה', 'err'); } };
+      return;
+    }
+    const P = periods();
+    view.innerHTML = `<section class="band">
+      <div class="row-head no-print"><h1>קבצים במבנה אחיד</h1><div class="btns"><a class="btn ghost" href="#reports">חזרה לדוחות</a></div></div>
+      <div class="no-print">
+        <p class="muted">הפקת INI.TXT ו-BKMVDATA.TXT לפי הוראות ניהול פנקסים (מפרט 1.31). הקבצים נשמרים בשרת בנתיב OPENFRMT ומורדים כקובץ ZIP אחד.</p>
+        <div class="filters">
+          <label>תקופה<select id="ofp"><option value="">מותאם אישית</option>${Object.keys(P).map(k => `<option ${P[k][0] === rep.from && P[k][1] === rep.to ? 'selected' : ''}>${k}</option>`).join('')}</select></label>
+          <label>מתאריך<input type="date" id="off" value="${rep.from}"></label>
+          <label>עד תאריך<input type="date" id="oft" value="${rep.to}"></label>
+        </div>
+        <div class="btns ofbtns"><button class="btn primary" id="ofgo">הפקת קבצים</button><button class="btn ghost" id="ofsum">דוח מסמכים לתקופה</button></div>
+      </div>
+      <div id="ofout"></div>
+      <h2 class="no-print">הפקות קודמות</h2>
+      <div class="no-print scroll">${runs.length ? `<table class="list"><thead><tr><th>הופק</th><th>תקופה</th><th>נתיב</th><th class="n">רשומות</th></tr></thead>
+        <tbody>${runs.map(r => `<tr class="link" data-href="#openformat/${esc(r.id)}"><td class="nw">${esc(r.date)} ${esc(r.time)}</td><td class="nw">${ofDate(r.from)} – ${ofDate(r.to)}</td><td dir="ltr" class="mono small">${esc(r.path)}</td><td class="n">${ofNum(Object.values(r.counts || {}).reduce((a, b) => a + b, 0))}</td></tr>`).join('')}</tbody></table>` : empty('עדיין לא הופקו קבצים.')}</div>
+    </section>`;
+    const rd = () => { rep.from = $('#off').value; rep.to = $('#oft').value; };
+    $('#ofp').onchange = e => { if (P[e.target.value]) { [rep.from, rep.to] = P[e.target.value]; $('#off').value = rep.from; $('#oft').value = rep.to; } };
+    $('#off').onchange = $('#oft').onchange = () => { rd(); $('#ofp').value = ''; };
+    $('#ofgo').onclick = async e => {
+      rd(); e.target.disabled = true;
+      try { const r = await api('bkmv_create', { from: rep.from, to: rep.to }); toast('הקבצים הופקו', 'ok'); location.hash = '#openformat/' + r.id; }
+      catch (er) { toast(er.message, 'err'); e.target.disabled = false; }
+    };
+    $('#ofsum').onclick = async () => {
+      rd();
+      try {
+        const j = await api('of_summary&from=' + encodeURIComponent(rep.from) + '&to=' + encodeURIComponent(rep.to));
+        $('#ofout').innerHTML = `<div class="btns no-print"><button class="btn ghost" id="ofsp">הדפסת הדוח</button></div>${ofDocsReport(j.rows, rep.from, rep.to)}`;
+        $('#ofsp').onclick = () => { document.body.classList.add('print-ofout'); try { window.print(); } finally { document.body.classList.remove('print-ofout'); } };
+      } catch (er) { toast(er.message, 'err'); }
+    };
   }
 
   /* ---------- הגדרות ---------- */

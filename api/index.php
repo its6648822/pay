@@ -152,9 +152,28 @@ try {
             out(import_local(body()));
             break;
 
-        case 'bkmv':
+        case 'bkmv_create': // ממשק פתוח: הפקת קבצים במבנה אחיד
             require_login();
-            bkmv_download(valid_date($_GET['from'] ?? ''), valid_date($_GET['to'] ?? ''));
+            $b = body();
+            out(bkmv_create(valid_date($b['from'] ?? ''), valid_date($b['to'] ?? '')));
+            break;
+
+        case 'bkmv_runs':
+            require_login();
+            out(['runs' => kv_get('openformat_runs', []), 'types' => OF_RECORDS]);
+            break;
+
+        case 'bkmv_file':
+            require_login();
+            bkmv_download(str($_GET['id'] ?? '', 40));
+            break;
+
+        case 'of_summary': // דוח לאימות נתונים לפי סעיף 2.6
+            require_login();
+            $from = valid_date($_GET['from'] ?? '');
+            $to = valid_date($_GET['to'] ?? '');
+            of_valid_range($from, $to);
+            out(['rows' => of_doc_summary($from, $to)]);
             break;
 
         case 'cert_create':

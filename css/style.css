@@ -300,6 +300,20 @@ fieldset h3 { font-size: 16px; margin: 18px 0 6px; }
   .p-lines { font-size: 11px; }
 }
 
+/* מבנה אחיד */
+.ofrep { margin: 14px 0; }
+.ofrep h2 { margin-top: 0; }
+.ofrep h3 { font-size: 15px; margin: 16px 0 6px; }
+.ofrep table.kv { border-collapse: collapse; margin: 8px 0; width: auto; }
+.ofbtns { margin: 4px 0 18px; }
+.ofrep .list td { overflow-wrap: anywhere; }
+.ofrep table.kv th { text-align: start; font-weight: 600; padding: 4px 0 4px 18px; white-space: nowrap; vertical-align: top; }
+.ofrep table.kv td { padding: 4px 0; }
+.ofrep .ofok { font-weight: 700; font-size: 17px; margin: 14px 0; }
+.ofrep tr.tot td { font-weight: 700; }
+.ofrep tr.mutedrow td { color: var(--muted, #888); }
+.mono { font-family: ui-monospace, Consolas, monospace; }
+
 /* הדפסה */
 @page { size: A4; margin: 12mm; }
 @media print {
@@ -311,4 +325,6 @@ fieldset h3 { font-size: 16px; margin: 18px 0 6px; }
   .p-lines th { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   .p-label, .p-notes, .p-head { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   tr { break-inside: avoid; }
+  .ofrep { box-shadow: none; border: 0; padding: 0; min-height: 0; }
+  body.print-ofout #view > section > *:not(#ofout) { display: none !important; }
 }
