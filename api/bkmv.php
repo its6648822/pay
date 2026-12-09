@@ -79,6 +79,27 @@ function of_docs(string $from, string $to): array {
     return $st->fetchAll();
 }
 
+/* כרטיסי לקוח לרשומות B110: יתרה לפני התקופה, חובה וזכות בתקופה.
+   חובה: חשבונית מס וחשבונית מס/קבלה. זכות: קבלה, זיכוי ותשלום בחשבונית מס/קבלה (כולל ניכוי במקור) */
+function of_ledger(string $from, string $to, array $keys): array {
+    $st = db()->prepare("SELECT payload, doc_date FROM docs WHERE business_id = ? AND type IN ('tax', 'taxreceipt', 'credit', 'receipt') AND status <> 'cancelled' AND doc_date <= ? ORDER BY seq");
+    $st->execute([bid(), $to]);
+    $out = [];
+    foreach ($st->fetchAll() as $r) {
+        $d = json_decode($r['payload'], true);
+        $tot = $d['totals'];
+        $dr = in_array($d['type'], ['tax', 'taxreceipt'], true) ? (float)$tot['total'] : 0.0;
+        $cr = $d['type'] === 'credit' ? (float)$tot['total'] : (TYPES[$d['type']]['pay'] ? r2((float)$tot['paid'] + (float)$tot['withholding']) : 0.0);
+        $k = of_customer_key($d['customer'], $keys);
+        $a = $out[$k] ?? ['customer' => $d['customer'], 'open' => 0.0, 'dr' => 0.0, 'cr' => 0.0];
+        if ($r['doc_date'] < $from) $a['open'] = r2($a['open'] + $dr - $cr);
+        else { $a['dr'] = r2($a['dr'] + $dr); $a['cr'] = r2($a['cr'] + $cr); }
+        $a['customer'] = $d['customer'];
+        $out[$k] = $a;
+    }
+    return $out;
+}
+
 function bkmv_build(string $from, string $to, DateTimeImmutable $at): array {
     $s = settings();
     $vat = fn9($s['taxId'], 9);
@@ -87,7 +108,7 @@ function bkmv_build(string $from, string $to, DateTimeImmutable $at): array {
     $keys = of_customer_keys();
 
     $lines = [];
-    $count = ['A100' => 0, 'C100' => 0, 'D110' => 0, 'D120' => 0, 'Z900' => 0];
+    $count = ['A100' => 0, 'B110' => 0, 'C100' => 0, 'D110' => 0, 'D120' => 0, 'Z900' => 0];
     $rec = 0;
     $add = function (string $code, string $body) use (&$lines, &$count, &$rec) {
         $rec++;
@@ -97,8 +118,24 @@ function bkmv_build(string $from, string $to, DateTimeImmutable $at): array {
 
     $add('A100', $vat . $primary . OF_CONST . fx('', 50));
 
+    // B110: חשבון לכל לקוח שמופיע במסמכי התקופה (מפתח החשבון = שדה 1225)
+    $docs = of_docs($from, $to);
+    $ledger = of_ledger($from, $to, $keys);
+    $used = [];
+    foreach ($docs as $r) $used[of_customer_key(json_decode($r['payload'], true)['customer'], $keys)] = true;
+    foreach (array_keys($used) as $k) {
+        $a = $ledger[$k] ?? ['customer' => null, 'open' => 0.0, 'dr' => 0.0, 'cr' => 0.0];
+        if (!$a['customer']) foreach ($docs as $r) { $c = json_decode($r['payload'], true)['customer']; if (of_customer_key($c, $keys) === $k) { $a['customer'] = $c; break; } }
+        $c = $a['customer'];
+        $add('B110', $vat . fx($k, 15) . fx($c['name'], 50) . fx('100', 15) . fx('לקוחות', 30)                     // 1402-1406
+            . fx($c['address'] ?? '', 50) . fx('', 10) . fx('', 30) . fx('', 8) . fx('', 30) . fx('IL', 2)          // 1407-1412
+            . fx('', 15) . fa($a['open'], 15) . fa($a['dr'], 15) . fa($a['cr'], 15)                                 // 1413-1416
+            . fn9('', 4) . fn9(($c['kind'] ?? '') === 'private' ? '' : ($c['taxId'] ?? ''), 9) . fx('', 7)          // 1417, 1419, 1421
+            . fa(0, 15) . fx('', 3) . fx('', 16));                                                                   // 1422-1424
+    }
+
     $link = 0;
-    foreach (of_docs($from, $to) as $r) {
+    foreach ($docs as $r) {
         $d = json_decode($r['payload'], true);
         $t = TYPES[$d['type']];
         $c = $d['customer'];

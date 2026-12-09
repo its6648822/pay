@@ -44,7 +44,7 @@ return [
 
     // פרטי התוכנה לקובץ המבנה האחיד (INI.TXT)
     'software' => [
-        'name'       => 'Pay Invoices',
+        'name'       => 'ProInvoice',
         'version'    => '1.0',
         'vendor_id'  => '',                 // מספר עוסק של יצרן התוכנה
         'vendor'     => '',
