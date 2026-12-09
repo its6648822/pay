@@ -1092,6 +1092,12 @@
     </section>`;
 
     const form = $('#sf');
+    // ציור מחדש (לוגו, גיבוי) בלי לאבד שדות שהוקלדו ועוד לא נשמרו
+    const rerender = () => {
+      const typed = Object.fromEntries(new FormData(form).entries());
+      settings();
+      Object.entries(typed).forEach(([k, v]) => { const el = $(`#sf [name="${k}"]`); if (el && !el.readOnly) el.value = v; });
+    };
     form.onsubmit = e => {
       e.preventDefault();
       const data = Object.fromEntries(new FormData(form).entries());
@@ -1121,17 +1127,17 @@
           cv.width = Math.round(img.width * scale); cv.height = Math.round(img.height * scale);
           cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
           s.logo = cv.toDataURL('image/png');
-          save(); settings(); toast('הלוגו עודכן', 'ok');
+          save(); rerender(); toast('הלוגו עודכן', 'ok');
         };
         img.src = reader.result;
       };
       reader.readAsDataURL(file);
     };
-    if ($('#rmlogo')) $('#rmlogo').onclick = () => { s.logo = ''; save(); settings(); };
+    if ($('#rmlogo')) $('#rmlogo').onclick = () => { s.logo = ''; save(); rerender(); };
     $('#bk').onclick = () => {
       s.lastBackup = today(); logEvent('backup'); save();
       download('invoices-backup-' + today() + '.json', JSON.stringify(DB, null, 1), 'application/json');
-      settings();
+      rerender();
     };
     $('#rs').onchange = e => {
       const file = e.target.files[0];
