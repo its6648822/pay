@@ -306,7 +306,7 @@ fieldset h3 { font-size: 16px; margin: 18px 0 6px; }
 }
 
 /* מבנה אחיד */
-.ofrep { margin: 14px 0; }
+.ofrep { margin: 14px 0; min-height: 0 !important; }
 .ofrep h2 { margin-top: 0; }
 .ofrep h3 { font-size: 15px; margin: 16px 0 6px; }
 .ofrep table.kv { border-collapse: collapse; margin: 8px 0; width: auto; }
@@ -317,6 +317,7 @@ fieldset h3 { font-size: 16px; margin: 18px 0 6px; }
 .ofrep .ofok { font-weight: 700; font-size: 17px; margin: 14px 0; }
 .ofrep tr.tot td { font-weight: 700; }
 .ofrep tr.mutedrow td { color: var(--muted, #888); }
+.ofsend .err-text { color: #c4204a; font-weight: 600; }
 .mono { font-family: ui-monospace, Consolas, monospace; }
 
 /* הדפסה */

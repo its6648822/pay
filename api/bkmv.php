@@ -214,6 +214,10 @@ function bkmv_create(string $from, string $to): array {
     array_unshift($runs, $run);
     kv_set('openformat_runs', array_slice($runs, 0, 200));
     audit('bkmv', '', "מבנה אחיד $from עד $to · {$b['path']}");
+    // שידור מיד עם סיום ההפקה (תוספת 1). כישלון לא מבטל את ההפקה: אפשר לשדר שוב מדוח ההפקה
+    if (ita_ready()) {
+        try { $run = bkmv_send($run['id']); } catch (ApiError $e) { $run = of_run_find($run['id']); }
+    }
     return $run;
 }
 

@@ -6,6 +6,7 @@ require __DIR__ . '/docs.php';
 require __DIR__ . '/pdf.php';
 require __DIR__ . '/ita.php';
 require __DIR__ . '/bkmv.php';
+require __DIR__ . '/ita_upload.php';
 require __DIR__ . '/cert.php';
 require __DIR__ . '/admin.php';
 
@@ -160,7 +161,17 @@ try {
 
         case 'bkmv_runs':
             require_login();
-            out(['runs' => kv_get('openformat_runs', []), 'types' => OF_RECORDS]);
+            out(['runs' => kv_get('openformat_runs', []), 'types' => OF_RECORDS, 'ita' => ita_status()]);
+            break;
+
+        case 'bkmv_send': // שידור לרשות המסים
+            require_login();
+            out(bkmv_send(str(body()['id'] ?? '', 40)));
+            break;
+
+        case 'bkmv_send_status':
+            require_login();
+            out(bkmv_send_status(str(body()['id'] ?? '', 40)));
             break;
 
         case 'bkmv_file':

@@ -28,8 +28,9 @@ return [
         'reason'   => 'מקור חשבונאי ממוחשב',
     ],
 
-    // חיבור ל"חשבוניות ישראל" ברשות המסים (מספרי הקצאה).
+    // חיבור לרשות המסים: מספרי הקצאה ושידור קבצים במבנה אחיד.
     // הפרטים מתקבלים לאחר רישום התוכנה ורישום כמפתח באתר ה-API של רשות המסים.
+    // באפליקציה בפורטל המפתחים יש לאשר גם את השירותים UniStructFileUploadLinksApi ו-FilesStatusApi.
     'ita' => [
         'enabled'         => false,
         'environment'     => 'sandbox',     // sandbox או production
@@ -38,6 +39,7 @@ return [
         'software_number' => '',            // מספר רישום התוכנה ברשות המסים
         'redirect_uri'    => 'https://YOUR-DOMAIN/api/index.php?a=ita_callback',
         'scope'           => 'scope',
+        'representor_id'  => '',            // רק כשהמשדר הוא עובד של מייצג: מספר התיק של המייצג
     ],
 
     // פרטי התוכנה לקובץ המבנה האחיד (INI.TXT)
