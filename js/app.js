@@ -1236,13 +1236,14 @@
 
     /* רשימת העסקים: שורה לכל עסק */
     if (!bizId) {
-      $('#al').innerHTML = `<div class="row-head"><h1>ניהול מערכת</h1><button class="btn primary" id="addbiz">עסק חדש</button></div>
+      $('#al').innerHTML = `<div class="row-head"><h1>ניהול מערכת</h1><div class="btns"><button class="btn ghost" id="demobiz">עסק בדיקה לסימולטור</button><button class="btn primary" id="addbiz">עסק חדש</button></div></div>
         <p class="muted">כל עסק עובד בנפרד: לקוחות, מסמכים, מספור, תעודת חתימה וחיבור לרשות המסים משלו. לחיצה על עסק פותחת את הפרטים והמשתמשים שלו.</p>
         <div class="scroll"><table class="list stack"><thead><tr><th>עסק</th><th>מספר עוסק / ח.פ.</th><th>סוג</th><th class="n">משתמשים</th><th class="n">מסמכים</th><th>מסמך אחרון</th><th>סטטוס</th></tr></thead>
         <tbody>${data.businesses.map(b => `<tr class="link" data-href="#admin/${b.id}"><td><a href="#admin/${b.id}"><b>${esc(b.name)}</b></a>${b.id === 1 ? ' <span class="badge">ראשי</span>' : ''}</td>
           <td>${esc(b.settings.taxId) || '—'}</td><td>${BIZ_TYPES_ADMIN[b.settings.bizType] || ''}</td><td class="n">${b.users.length}</td><td class="n">${b.docs}</td>
           <td class="nw">${b.lastDoc ? fmtDate(b.lastDoc) : '—'}</td><td>${status(b)}</td></tr>`).join('')}</tbody></table></div>`;
       $('#addbiz').onclick = () => bizDialog();
+      $('#demobiz').onclick = () => demoDialog();
       return;
     }
 
@@ -1326,6 +1327,37 @@
           }
           closeModal(); toast('הפרטים נשמרו', 'ok'); adminView(b.id);
         } catch (er) { toast(er.message, 'err'); }
+      };
+    });
+  }
+
+  // עסק בדיקה עם מאות מסמכים, להרצת הקובץ במבנה אחיד בסימולטור של רשות המסים (2,000 רשומות לפחות)
+  function demoDialog() {
+    modal(`<h2>עסק בדיקה לסימולטור</h2>
+      <p class="muted small">ייפתח עסק נפרד בשם "עסק בדיקה לסימולטור" עם לקוחות ומסמכים מכל הסוגים על פני השנה הקודמת: חשבוניות, חשבוניות מס/קבלה, קבלות בכל אמצעי התשלום, זיכויים, תעודות משלוח ומסמכים מבוטלים. העסקים האחרים לא מושפעים.</p>
+      <form id="df" class="grid2" novalidate>
+        <label>מספר עוסק לעסק הבדיקה<input name="taxId" inputmode="numeric" value="${esc(DB.settings.taxId)}"></label>
+        <label>מספר מסמכים<input name="docs" type="number" min="100" max="3000" value="800"></label>
+        <div class="full" id="dprog"></div>
+        <div class="actions full"><button class="btn primary" id="dgo">יצירה</button><button type="button" class="btn ghost" data-close>סגירה</button></div>
+      </form>`, body => {
+      $('#df', body).onsubmit = async e => {
+        e.preventDefault();
+        const f = Object.fromEntries(new FormData(e.target).entries());
+        const go = $('#dgo', body), prog = $('#dprog', body);
+        go.disabled = true;
+        try {
+          const r = await api('admin_demo_create', { taxId: f.taxId, docs: Number(f.docs) });
+          let st = { done: 0, target: r.target };
+          while (st.done < st.target) {
+            prog.innerHTML = `<p>מפיק מסמכים… ${st.done} מתוך ${st.target}</p><div class="meter"><i><b style="width:${st.done / st.target * 100}%"></b></i></div>`;
+            st = await api('admin_demo_fill', { id: r.id });
+          }
+          prog.innerHTML = `<p><b>העסק מוכן: ${st.target} מסמכים לשנת ${r.year}.</b></p>
+            <p>שם משתמש: <b dir="ltr">${esc(r.username)}</b> · סיסמה: <b dir="ltr">${esc(r.password)}</b></p>
+            <p class="muted small">שמרו את הפרטים. אחרי יציאה וכניסה עם המשתמש הזה: דוחות ← קבצים במבנה אחיד ← "השנה הקודמת" ← הפקת קבצים. את INI.TXT ו-BKMVDATA.TXT מהקובץ שמורד מעלים לסימולטור.</p>`;
+          go.remove();
+        } catch (er) { toast(er.message, 'err'); go.disabled = false; }
       };
     });
   }

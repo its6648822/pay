@@ -9,6 +9,7 @@ require __DIR__ . '/bkmv.php';
 require __DIR__ . '/ita_upload.php';
 require __DIR__ . '/cert.php';
 require __DIR__ . '/admin.php';
+require __DIR__ . '/demo.php';
 
 header('X-Content-Type-Options: nosniff');
 header('Referrer-Policy: same-origin');
@@ -212,6 +213,16 @@ try {
             kv_set('ita_tokens', null);
             audit('ita', '', 'ניתוק מרשות המסים');
             out(['ok' => true]);
+            break;
+
+        case 'admin_demo_create': // עסק בדיקה לסימולטור המבנה האחיד
+            require_admin();
+            out(admin_demo_create(body()));
+            break;
+
+        case 'admin_demo_fill':
+            require_admin();
+            out(admin_demo_fill(body()));
             break;
 
         case 'admin_list':
